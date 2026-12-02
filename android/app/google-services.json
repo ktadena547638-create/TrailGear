@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "179878212521",
+    "project_id": "trailgear-914d0",
+    "storage_bucket": "trailgear-914d0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:179878212521:android:8dc14cc41d75bfbfa68ab8",
+        "android_client_info": {
+          "package_name": "ph.trailgear.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "179878212521-hqmbbes2gthl858t58ek7fjvgqk1odp3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "ph.trailgear.app",
+            "certificate_hash": "96be56400d9a501d86fd9c82fc89711382196c20"
+          }
+        },
+        {
+          "client_id": "179878212521-ajovetnabd5ubk34s7qrer8m6c20id9e.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA0FByWWbUfFY9GkwSrb21ePVaSmx4texs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "179878212521-ajovetnabd5ubk34s7qrer8m6c20id9e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

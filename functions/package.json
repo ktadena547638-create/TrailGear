@@ -1,0 +1,29 @@
+{
+  "name": "trailgear-functions",
+  "private": true,
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare:demo": "node scripts/prepare-demo-secrets.cjs",
+    "seed:demo": "node scripts/seed-emulator-demo.cjs",
+    "seed:admin": "node scripts/seed-emulator-demo.cjs --admin-only",
+    "set-vendor-role": "node scripts/set-vendor-role.cjs",
+    "test:unit": "npm run build && node --test test/booking-lifecycle.test.cjs",
+    "test:emulator": "npm run build && npm run prepare:demo && cd .. && firebase emulators:exec --config firebase.test.json --project demo-trailgear --only auth,firestore,functions,pubsub \"npm --prefix functions run test:emulator:inside\"",
+    "test:emulator:inside": "node scripts/run-emulator-tests.cjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0",
+    "stripe": "^18.5.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@types/node": "^22.15.0",
+    "firebase": "^13.4.0",
+    "typescript": "^5.9.3"
+  }
+}

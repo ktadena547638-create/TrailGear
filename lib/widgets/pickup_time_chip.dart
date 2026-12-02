@@ -1,0 +1,52 @@
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
+
+import '../theme/app_colors.dart';
+
+class PickupTimeChip extends StatelessWidget {
+  const PickupTimeChip({
+    required this.hour,
+    required this.selected,
+    required this.available,
+    required this.onSelected,
+    super.key,
+  });
+
+  final int hour;
+  final bool selected;
+  final bool available;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = '${hour.toString().padLeft(2, '0')}:00';
+    return Semantics(
+      label: 'Pickup time $label',
+      selected: selected,
+      button: true,
+      child: ChoiceChip(
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label),
+            if (selected) ...[
+              const SizedBox(width: 5),
+              const Icon(Icons.check_circle, size: 16),
+            ],
+          ],
+        ),
+        selected: selected,
+        onSelected: available ? (_) => onSelected(hour) : null,
+        selectedColor: kPineGreen,
+        checkmarkColor: kPureWhite,
+        side: BorderSide(
+          color: selected ? kPineGreen : kStoneBorder,
+          width: selected ? 2 : 1,
+        ),
+        labelStyle: TextStyle(
+          color: selected ? kPureWhite : kTrailCharcoal,
+          fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+    );
+  }
+}

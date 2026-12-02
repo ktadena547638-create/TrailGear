@@ -1,0 +1,462 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (optional, must match {uid})
+    //   - email: string (optional, <= 320 chars)
+    //   - displayName: string (optional, <= 100 chars)
+    //   - selfieUrl: string (optional, <= 2048 chars)
+    //   - selfiePublicId: string (optional, scoped to trailgear/selfies/{uid}/profile)
+    //   - role: string (optional, 'renter' | 'vendor' | 'admin'; self-reg 'renter' only)
+    //   - assignedHubId: string | null (optional, admin-managed)
+    //   - fcmToken: string | null (optional, <= 512 chars)
+    //   - fcmTokenUpdatedAt: timestamp (optional)
+    //   - createdAt: timestamp (optional)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: _clock
+    // Document ID: {uid} (Firebase Auth UID)
+    // Fields: server timestamp sync document owned by {uid}
+    //
+    // Collection: hubs
+    // Document ID: {hubId}
+    // Fields: hub metadata managed exclusively by Super-Admin
+    //
+    // Collection: gear
+    // Document ID: {gearId}
+    // Fields:
+    //   - name, category, description, size, specifications, catalogSection
+    //   - condition ('good' | 'fair_worn' | 'damaged' | 'retired'), conditionNotes
+    //   - underRepair (bool), paused (bool), pausedByHub (bool), rentable (bool)
+    //   - hourlyRate (number > 0), dailyRate (number > 0)
+    //   - stockCount (int >= 0), stockCapacity (int >= 0)
+    //   - hubId, hubName, vendorUid, photoUrl
+    //   - occupiedSlots (list), reviewCount (int >= 0), ratingTotal (number >= 0)
+    //   - addOns (optional list <= 10), createdAt, updatedAt
+    //
+    // Collection: bookings
+    // Document ID: {bookingId}
+    // Fields: renterUid, vendorUid, status ('pending' on create), etc.
+    //
+    // Collection: checkouts
+    // Document ID: {checkoutId}
+    // Fields: renterUid, etc.
+    //
+    // Collection: reviews
+    // Document ID: {bookingId}
+    // Fields: renterUid, rating (int 1..5), comment (optional string <= 2000), etc.
+    //
+    // Collection: vendorRevenue
+    // Document ID: {revenueId}
+    // Fields: vendorUid, etc. (immutable after create)
+    //
+    // Collection: test_inbox
+    // Document ID: {receiptId}
+    // Fields: renterUid, vendorUid, etc. (immutable after create)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function userRole() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid))
+            .data.get('role', 'renter')
+        : 'renter';
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && (
+          userRole() == 'admin'
+          || request.auth.token.get('role', '') == 'admin'
+        );
+    }
+
+    function isVendor() {
+      return signedIn()
+        && (
+          userRole() == 'vendor'
+          || request.auth.token.get('role', '') == 'vendor'
+          || isAdmin()
+        );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'selfieUrl', 'selfiePublicId',
+          'role', 'assignedHubId', 'fcmToken', 'fcmTokenUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidOptionalString(data, 'uid', 128)
+        && isValidOptionalString(data, 'email', 320)
+        && isValidOptionalString(data, 'displayName', 100)
+        && isValidOptionalString(data, 'selfieUrl', 2048)
+        && isValidOptionalString(data, 'selfiePublicId', 256)
+        && (!('role' in data) || data.role in ['renter', 'vendor', 'admin'])
+        && (
+          !('assignedHubId' in data)
+          || data.assignedHubId == null
+          || (data.assignedHubId is string && data.assignedHubId.size() <= 128)
+        )
+        && (
+          !('fcmToken' in data)
+          || data.fcmToken == null
+          || (data.fcmToken is string && data.fcmToken.size() <= 512)
+        );
+    }
+
+    function isValidClock(data) {
+      return data.keys().size() <= 10;
+    }
+
+    function isValidHub(data) {
+      return data.keys().size() <= 30
+        && isValidOptionalString(data, 'name', 120)
+        && isValidOptionalString(data, 'address', 300)
+        && isValidOptionalString(data, 'status', 50)
+        && (!('active' in data) || data.active is bool)
+        && (!('paused' in data) || data.paused is bool);
+    }
+
+    function isValidGear(data) {
+      return data.keys().hasOnly([
+          'name', 'category', 'description', 'size', 'specifications',
+          'catalogSection', 'condition', 'conditionNotes', 'underRepair',
+          'paused', 'pausedByHub', 'rentable', 'hourlyRate', 'dailyRate',
+          'stockCount', 'stockCapacity', 'hubId', 'hubName', 'vendorUid',
+          'photoUrl', 'occupiedSlots', 'createdAt', 'updatedAt',
+          'reviewCount', 'ratingTotal', 'addOns'
+        ])
+        && isValidOptionalString(data, 'name', 120)
+        && isValidOptionalString(data, 'category', 80)
+        && isValidOptionalString(data, 'description', 2000)
+        && isValidOptionalString(data, 'size', 50)
+        && isValidOptionalString(data, 'conditionNotes', 500)
+        && isValidOptionalString(data, 'hubId', 128)
+        && isValidOptionalString(data, 'hubName', 120)
+        && isValidOptionalString(data, 'vendorUid', 128)
+        && isValidOptionalString(data, 'photoUrl', 2048)
+        && data.stockCount is int
+        && data.stockCount >= 0
+        && data.stockCapacity is int
+        && data.stockCapacity >= 0
+        && data.condition in ['good', 'fair_worn', 'damaged', 'retired']
+        && data.catalogSection is string
+        && data.catalogSection.size() <= 80
+        && data.paused is bool
+        && data.pausedByHub is bool
+        && data.rentable is bool
+        && data.underRepair is bool
+        && (
+          data.condition == 'good'
+          || data.condition == 'fair_worn'
+          || data.rentable == false
+        )
+        && data.hourlyRate is number
+        && data.hourlyRate > 0
+        && data.dailyRate is number
+        && data.dailyRate > 0
+        && data.reviewCount is int
+        && data.reviewCount >= 0
+        && data.ratingTotal is number
+        && data.ratingTotal >= 0
+        && data.occupiedSlots is list
+        && data.occupiedSlots.size() <= 500
+        && (
+          !('addOns' in data)
+          || (data.addOns is list && data.addOns.size() <= 10)
+        );
+    }
+
+    function isValidBooking(data) {
+      return data.keys().size() <= 50
+        && 'renterUid' in data
+        && data.renterUid is string
+        && data.renterUid.size() > 0
+        && data.renterUid.size() <= 128
+        && isValidOptionalString(data, 'vendorUid', 128)
+        && 'status' in data
+        && data.status is string
+        && data.status.size() > 0
+        && data.status.size() <= 40;
+    }
+
+    function isValidCheckout(data) {
+      return data.keys().size() <= 50
+        && 'renterUid' in data
+        && data.renterUid is string
+        && data.renterUid.size() > 0
+        && data.renterUid.size() <= 128;
+    }
+
+    function isValidReview(data) {
+      return data.keys().size() <= 20
+        && 'renterUid' in data
+        && data.renterUid is string
+        && data.renterUid.size() > 0
+        && data.renterUid.size() <= 128
+        && data.rating is int
+        && data.rating >= 1
+        && data.rating <= 5
+        && isValidOptionalString(data, 'comment', 2000);
+    }
+
+    function isValidVendorRevenue(data) {
+      return data.keys().size() <= 30
+        && 'vendorUid' in data
+        && data.vendorUid is string
+        && data.vendorUid.size() > 0
+        && data.vendorUid.size() <= 128;
+    }
+
+    function isValidTestInbox(data) {
+      return data.keys().size() <= 30
+        && isValidOptionalString(data, 'renterUid', 128)
+        && isValidOptionalString(data, 'vendorUid', 128);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+
+      allow create: if isValidUser(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && request.resource.data.keys().hasOnly([
+              'uid', 'email', 'displayName', 'selfieUrl', 'selfiePublicId',
+              'role', 'fcmToken', 'fcmTokenUpdatedAt', 'createdAt', 'updatedAt'
+            ])
+            && (
+              !request.resource.data.keys().hasAny(['uid'])
+              || request.resource.data.uid == uid
+            )
+            && (
+              !request.resource.data.keys().hasAny(['role'])
+              || request.resource.data.role == 'renter'
+            )
+            && (
+              !request.resource.data.keys().hasAny(['selfiePublicId'])
+              || request.resource.data.selfiePublicId
+                == 'trailgear/selfies/' + uid + '/profile'
+            )
+          )
+        );
+
+      allow update: if isValidUser(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                'uid', 'email', 'displayName', 'selfieUrl', 'selfiePublicId',
+                'role', 'fcmToken', 'fcmTokenUpdatedAt', 'updatedAt'
+              ])
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['uid'])
+              || request.resource.data.uid == uid
+            )
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['role'])
+              || (!('role' in resource.data)
+                && request.resource.data.role == 'renter')
+              || ('role' in resource.data
+                && request.resource.data.role == resource.data.role)
+            )
+            && (
+              !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['selfiePublicId'])
+              || request.resource.data.selfiePublicId
+                == 'trailgear/selfies/' + uid + '/profile'
+            )
+          )
+        );
+
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    match /_clock/{uid} {
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && isValidClock(request.resource.data);
+    }
+
+    match /hubs/{hubId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin() && isValidHub(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /gear/{gearId} {
+      allow read: if signedIn();
+
+      allow create: if isVendor()
+        && (request.resource.data.vendorUid == request.auth.uid || isAdmin())
+        && isValidGear(request.resource.data)
+        && request.resource.data.reviewCount == 0
+        && request.resource.data.ratingTotal == 0
+        && request.resource.data.occupiedSlots.size() == 0;
+
+      allow update: if isValidGear(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            isVendor()
+            && resource.data.vendorUid == request.auth.uid
+            && request.resource.data.vendorUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly([
+                'name', 'category', 'description', 'size', 'hourlyRate',
+                'specifications', 'catalogSection', 'condition', 'conditionNotes',
+                'underRepair', 'paused', 'pausedByHub', 'rentable', 'dailyRate',
+                'stockCount', 'stockCapacity', 'hubId', 'hubName', 'photoUrl',
+                'updatedAt', 'addOns'
+              ])
+          )
+          || (
+            signedIn()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['occupiedSlots', 'updatedAt'])
+          )
+          || (
+            signedIn()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['reviewCount', 'ratingTotal', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /bookings/{bookingId} {
+      allow read: if signedIn()
+        && (
+          isAdmin()
+          || ('renterUid' in resource.data
+            && resource.data.renterUid == request.auth.uid)
+          || (isVendor()
+            && 'vendorUid' in resource.data
+            && resource.data.vendorUid == request.auth.uid)
+        );
+
+      allow create: if signedIn()
+        && isValidBooking(request.resource.data)
+        && request.resource.data.renterUid == request.auth.uid
+        && request.resource.data.status == 'pending';
+
+      allow update: if isValidBooking(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            signedIn()
+            && resource.data.renterUid == request.auth.uid
+            && request.resource.data.renterUid == resource.data.renterUid
+          )
+          || (
+            isVendor()
+            && resource.data.vendorUid == request.auth.uid
+            && request.resource.data.vendorUid == resource.data.vendorUid
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /checkouts/{checkoutId} {
+      allow read: if signedIn()
+        && (isAdmin() || resource.data.renterUid == request.auth.uid);
+
+      allow create: if isValidCheckout(request.resource.data)
+        && (
+          isAdmin()
+          || (signedIn() && request.resource.data.renterUid == request.auth.uid)
+        );
+
+      allow update: if isValidCheckout(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            signedIn()
+            && resource.data.renterUid == request.auth.uid
+            && request.resource.data.renterUid == request.auth.uid
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    match /reviews/{bookingId} {
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && isValidReview(request.resource.data)
+        && request.resource.data.renterUid == request.auth.uid;
+
+      allow update: if signedIn()
+        && isValidReview(request.resource.data)
+        && resource.data.renterUid == request.auth.uid
+        && request.resource.data.renterUid == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    match /vendorRevenue/{revenueId} {
+      allow read: if isAdmin()
+        || (isVendor() && resource.data.vendorUid == request.auth.uid);
+      allow create: if isVendor()
+        && isValidVendorRevenue(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /test_inbox/{receiptId} {
+      allow read: if signedIn()
+        && (
+          isAdmin()
+          || resource.data.renterUid == request.auth.uid
+          || (isVendor() && resource.data.vendorUid == request.auth.uid)
+        );
+      allow create: if signedIn()
+        && isValidTestInbox(request.resource.data)
+        && (
+          isAdmin()
+          || request.resource.data.renterUid == request.auth.uid
+          || isVendor()
+        );
+      allow update, delete: if false;
+    }
+  }
+}
