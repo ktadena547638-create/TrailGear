@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -27,7 +29,7 @@ class AuthService {
   Map<String, dynamic>? _cachedClaims;
 
   GoogleSignIn get _googleSignInClient =>
-      _googleSignIn ??= GoogleSignIn();
+      _googleSignIn ??= GoogleSignIn(scopes: const ['email', 'profile']);
 
   Stream<User?> get authChanges => _auth.authStateChanges();
 
@@ -36,18 +38,100 @@ class AuthService {
     _cachedClaims = null;
   }
 
+  Future<String> _resolveInitialRole() async {
+    try {
+      final existingAdmins = await _firestore
+          .collection('users')
+          .where('role', isEqualTo: 'admin')
+          .limit(1)
+          .get();
+      return existingAdmins.docs.isEmpty ? 'admin' : 'renter';
+    } catch (_) {
+      return 'renter';
+    }
+  }
+
+  Future<String> _generateUniquePublicId() async {
+    final random = math.Random.secure();
+    for (var attempt = 0; attempt < 6; attempt++) {
+      final candidate = (100000 + random.nextInt(900000)).toString();
+      try {
+        final existing = await _firestore
+            .collection('users')
+            .where('publicId', isEqualTo: candidate)
+            .limit(1)
+            .get();
+        if (existing.docs.isEmpty) return candidate;
+      } catch (_) {
+        return candidate;
+      }
+    }
+    return (100000 + random.nextInt(900000)).toString();
+  }
+
   Future<UserCredential> signIn(String email, String password) async {
     _clearClaimsCache();
-    return _auth.signInWithEmailAndPassword(
+    final credential = await _auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
+    final user = credential.user;
+    if (user != null) {
+      final userRef = _firestore.collection('users').doc(user.uid);
+      final existing = await userRef.get();
+      if (!existing.exists) {
+        await _auth.signOut();
+        throw StateError(
+          'This account has been removed by an administrator.',
+        );
+      }
+      final existingData = existing.data() ?? const <String, dynamic>{};
+      if (existingData['isDeleted'] == true) {
+        await _auth.signOut();
+        throw StateError(
+          'This account has been removed by an administrator.',
+        );
+      }
+      if (existingData['isBlacklisted'] == true ||
+          existingData['status'] == 'blacklisted') {
+        await _auth.signOut();
+        throw StateError(
+          'This account has been suspended by an administrator.',
+        );
+      }
+      final existingRole = existingData['role'] as String?;
+      final existingPublicId = existingData['publicId'] as String?;
+      if (existingRole == null ||
+          existingRole.isEmpty ||
+          existingPublicId == null ||
+          existingPublicId.isEmpty) {
+        final initialRole = (existingRole == null || existingRole.isEmpty)
+            ? await _resolveInitialRole()
+            : existingRole;
+        final publicId = (existingPublicId == null || existingPublicId.isEmpty)
+            ? await _generateUniquePublicId()
+            : existingPublicId;
+        await userRef.set({
+          'uid': user.uid,
+          'email': user.email,
+          if ((existingData['displayName'] as String?)?.isNotEmpty != true)
+            'displayName': user.displayName ?? 'TrailGear user',
+          'role': initialRole,
+          'publicId': publicId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    }
+    return credential;
   }
 
   Future<UserCredential> register({
     required String email,
     required String password,
     required String displayName,
+    required String username,
+    String phone = '',
+    String bio = '',
     XFile? selfie,
   }) async {
     final credential = await _auth.createUserWithEmailAndPassword(
@@ -60,12 +144,19 @@ class AuthService {
       final uploadedSelfie = selfie == null
           ? null
           : await _selfies.uploadSelfie(user.uid, selfie);
+      final initialRole = await _resolveInitialRole();
+      final publicId = await _generateUniquePublicId();
       await _firestore.collection('users').doc(user.uid).set({
         'uid': user.uid,
         'email': user.email,
         'displayName': displayName.trim(),
+        'username': username.trim().replaceFirst(RegExp(r'^@+'), ''),
+        if (phone.trim().isNotEmpty) 'phone': phone.trim(),
+        if (bio.trim().isNotEmpty) 'bio': bio.trim(),
         if (uploadedSelfie != null) 'selfieUrl': uploadedSelfie.url,
-        'role': 'renter',
+        'role': initialRole,
+        'publicId': publicId,
+        'status': 'active',
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
@@ -102,6 +193,11 @@ class AuthService {
       throw StateError('Google sign-in was cancelled.');
     }
     final tokens = await account.authentication;
+    if (tokens.idToken == null && tokens.accessToken == null) {
+      throw StateError(
+        'Google Sign-In did not return an auth token. Verify your SHA-1 fingerprint and OAuth client in Firebase Console.',
+      );
+    }
     final credential = GoogleAuthProvider.credential(
       accessToken: tokens.accessToken,
       idToken: tokens.idToken,
@@ -111,15 +207,38 @@ class AuthService {
     final user = result.user!;
     final userRef = _firestore.collection('users').doc(user.uid);
     final existing = await userRef.get();
+    final existingData = existing.data() ?? const <String, dynamic>{};
+    if (existing.exists && existingData['isDeleted'] == true) {
+      await signOut();
+      throw StateError('This account has been removed by an administrator.');
+    }
+    if (existing.exists &&
+        (existingData['isBlacklisted'] == true ||
+            existingData['status'] == 'blacklisted')) {
+      await signOut();
+      throw StateError('This account has been suspended by an administrator.');
+    }
     final hasExistingRole =
         existing.exists &&
-        (existing.data()?['role'] as String?)?.isNotEmpty == true;
+        (existingData['role'] as String?)?.isNotEmpty == true;
+    final initialRole = hasExistingRole
+        ? existingData['role'] as String
+        : await _resolveInitialRole();
+    final existingPublicId = existingData['publicId'] as String?;
+    final publicId = (existingPublicId == null || existingPublicId.isEmpty)
+        ? await _generateUniquePublicId()
+        : existingPublicId;
+    final hasSelfieField = existingData.containsKey('selfieUrl');
     await userRef.set({
       'uid': user.uid,
       'email': user.email,
-      'displayName': user.displayName ?? 'TrailGear renter',
-      'selfieUrl': user.photoURL,
-      if (!hasExistingRole) 'role': 'renter',
+      if ((existingData['displayName'] as String?)?.trim().isNotEmpty != true)
+        'displayName': user.displayName ?? account.displayName ?? 'TrailGear user',
+      if (!hasSelfieField && user.photoURL != null) 'selfieUrl': user.photoURL,
+      if (!hasExistingRole) 'role': initialRole,
+      if (existingPublicId == null || existingPublicId.isEmpty)
+        'publicId': publicId,
+      if (!existing.exists) 'status': 'active',
       'updatedAt': FieldValue.serverTimestamp(),
       if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));

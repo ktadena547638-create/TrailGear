@@ -5,10 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../models/booking.dart';
 import '../providers/booking_service_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/error_mapper.dart';
 import '../widgets/admin_return_banner.dart';
+import '../widgets/rental_handover_sheet.dart';
 
 class VendorScannerScreen extends ConsumerStatefulWidget {
   const VendorScannerScreen({super.key});
@@ -19,72 +21,76 @@ class VendorScannerScreen extends ConsumerStatefulWidget {
 }
 
 class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen> {
-  Map<String, dynamic>? _payload;
-  bool _physicalIdVerified = false;
-  bool _processing = false;
+  Booking? _scannedBooking;
+  bool _loadingBooking = false;
   String? _message;
   final _scanner = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
     formats: const [BarcodeFormat.qrCode],
   );
 
-  void _onDetect(BarcodeCapture capture) {
-    if (_payload != null) return;
+  String? _extractBookingId(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('{')) {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is Map<String, dynamic>) {
+        final id = decoded['bookingId'];
+        if (id is String && id.trim().isNotEmpty) {
+          return id.trim();
+        }
+      }
+      return null;
+    }
+    return trimmed;
+  }
+
+  Future<void> _onDetect(BarcodeCapture capture) async {
+    if (_scannedBooking != null || _loadingBooking) return;
     final raw = capture.barcodes.firstOrNull?.rawValue;
     if (raw == null) return;
+
+    String? bookingId;
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic> ||
-          decoded['bookingId'] is! String ||
-          decoded['renterUid'] is! String ||
-          decoded['gearId'] is! String ||
-          decoded['duration'] is! num ||
-          decoded['serverTimestamp'] is! String) {
-        throw const FormatException('QR pass data is incomplete.');
+      bookingId = _extractBookingId(raw);
+      if (bookingId == null) {
+        throw const FormatException('QR pass is missing a booking ID.');
       }
-      setState(() {
-        _payload = decoded;
-        _message = null;
-      });
-      _scanner.stop();
     } catch (error) {
       setState(() => _message = 'Invalid TrailGear pass: $error');
+      return;
+    }
+
+    setState(() {
+      _loadingBooking = true;
+      _message = null;
+    });
+    _scanner.stop();
+
+    try {
+      final booking = await ref.read(bookingServiceProvider).getById(bookingId);
+      if (!mounted) return;
+      setState(() {
+        _scannedBooking = booking;
+        _loadingBooking = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingBooking = false;
+        _message = 'Could not load booking: ${ErrorMapper.message(error)}';
+      });
+      _scanner.start();
     }
   }
 
-  Future<void> _confirmHandover() async {
-    final payload = _payload;
-    if (payload == null || !_physicalIdVerified || _processing) return;
-    setState(() => _processing = true);
-    try {
-      await ref
-          .read(bookingServiceProvider)
-          .verifyHandover(
-            bookingId: payload['bookingId'] as String,
-            renterUid: payload['renterUid'] as String,
-            gearId: payload['gearId'] as String,
-            duration: (payload['duration'] as num).toInt(),
-            serverTimestamp: payload['serverTimestamp'] as String,
-            billingUnit: payload['billingUnit'] as String?,
-            rentalUnits: (payload['rentalUnits'] as num?)?.toInt(),
-            agreedRate: (payload['agreedRate'] as num?)?.toDouble(),
-            totalAmount: (payload['totalAmount'] as num?)?.toDouble(),
-            startAt: payload['startAt'] as String?,
-            endAt: payload['endAt'] as String?,
-          );
-      if (mounted) {
-        setState(() => _message = 'Handover verified. Rental is now active.');
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () =>
-              _message = 'Could not verify pass: ${ErrorMapper.message(error)}',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _processing = false);
-    }
+  void _resetScanner() {
+    setState(() {
+      _scannedBooking = null;
+      _loadingBooking = false;
+      _message = null;
+    });
+    _scanner.start();
   }
 
   @override
@@ -108,63 +114,38 @@ class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen> {
     body: Column(
       children: [
         const AdminReturnBanner(),
-        if (_payload == null)
+        if (_loadingBooking)
+          const Expanded(
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('Loading booking details…'),
+                ],
+              ),
+            ),
+          )
+        else if (_scannedBooking == null)
           Expanded(
             child: MobileScanner(controller: _scanner, onDetect: _onDetect),
           )
         else
           Expanded(
-            child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
               child: Card(
-                margin: const EdgeInsets.all(20),
                 color: kPureWhite,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: const BorderSide(color: kStoneBorder),
+                ),
                 child: Padding(
                   padding: const EdgeInsets.all(20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Icon(Icons.qr_code_2, size: 44, color: kPineGreen),
-                      const SizedBox(height: 12),
-                      Text('Booking ${_payload!['bookingId']}'),
-                      Text('Gear ${_payload!['gearId']}'),
-                      Text('Renter ${_payload!['renterUid']}'),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: _physicalIdVerified,
-                        onChanged: _processing
-                            ? null
-                            : (value) => setState(
-                                () => _physicalIdVerified = value ?? false,
-                              ),
-                        title: const Text(
-                          'I checked the renter’s physical ID.',
-                        ),
-                      ),
-                      ElevatedButton(
-                        onPressed: _processing || !_physicalIdVerified
-                            ? null
-                            : _confirmHandover,
-                        child: Text(
-                          _processing
-                              ? 'Verifying…'
-                              : 'Verify handover and activate',
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: _processing
-                            ? null
-                            : () {
-                                setState(() {
-                                  _payload = null;
-                                  _physicalIdVerified = false;
-                                  _message = null;
-                                });
-                                _scanner.start();
-                              },
-                        child: const Text('Scan another pass'),
-                      ),
-                    ],
+                  child: RentalHandoverSheet(
+                    booking: _scannedBooking!,
+                    onScanAnother: _resetScanner,
                   ),
                 ),
               ),
@@ -176,11 +157,7 @@ class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen> {
             child: Text(
               _message!,
               textAlign: TextAlign.center,
-              style: TextStyle(
-                color: _message!.startsWith('Handover')
-                    ? kSuccessGreen
-                    : kAlertRed,
-              ),
+              style: const TextStyle(color: kAlertRed),
             ),
           ),
       ],

@@ -10,8 +10,11 @@ import '../providers/user_profile_provider.dart';
 import '../screens/booking_screen.dart';
 import '../screens/cart_screen.dart';
 import '../screens/admin_dashboard_screen.dart';
+import '../screens/complete_profile_screen.dart';
+import '../screens/edit_profile_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/manage_gear_screen.dart';
+import '../screens/profile_screen.dart';
 import '../screens/qr_receipt_screen.dart';
 import '../screens/receipt_inbox_screen.dart';
 import '../screens/renter_dashboard_screen.dart';
@@ -39,17 +42,34 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       }
       if (location == '/selfie') return null;
 
+      final userProfileAsync = ref.read(userProfileProvider);
+      if (userProfileAsync.isLoading && !userProfileAsync.hasValue) {
+        return location == '/loading' ? null : '/loading';
+      }
+      final profileData =
+          userProfileAsync.asData?.value ?? const <String, dynamic>{};
+      if (profileData['isBlacklisted'] == true ||
+          profileData['status'] == 'blacklisted' ||
+          profileData['isDeleted'] == true) {
+        await ref.read(authServiceProvider).signOut();
+        return '/login';
+      }
+      final username = (profileData['username'] as String?)?.trim() ?? '';
+      if (username.isEmpty) {
+        return location == '/complete-profile' ? null : '/complete-profile';
+      }
+
       final authService = ref.read(authServiceProvider);
-      final profileRole =
-          ref.read(userProfileProvider).asData?.value['role'] as String?;
+      final profileRole = profileData['role'] as String?;
       final role = (profileRole != null && profileRole.isNotEmpty)
           ? profileRole
           : await authService.getUserRole(user);
       final isAdmin = role == 'admin';
-      final isVendor = role == 'vendor';
+      final isVendor = role == 'vendor' || role == 'staff';
       final vendorLocations = {'/vendor', '/vendor/manage', '/vendor/scanner'};
       if (isAdmin) {
         if (location == '/login' ||
+            location == '/complete-profile' ||
             location == '/' ||
             location == '/loading' ||
             location == '/auth-error') {
@@ -68,6 +88,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (isVendor) {
         if (renterLocations.contains(location) ||
             location == '/login' ||
+            location == '/complete-profile' ||
             location == '/' ||
             location == '/loading' ||
             location == '/auth-error') {
@@ -76,6 +97,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       } else {
         if (vendorLocations.contains(location) ||
             location == '/login' ||
+            location == '/complete-profile' ||
             location == '/' ||
             location == '/loading' ||
             location == '/auth-error') {
@@ -92,6 +114,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             const Scaffold(body: Center(child: CircularProgressIndicator())),
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(
+        path: '/complete-profile',
+        builder: (context, state) => const CompleteProfileScreen(),
+      ),
+      GoRoute(
+        path: '/profile',
+        builder: (context, state) => Scaffold(
+          appBar: AppBar(title: const Text('Profile')),
+          body: const ProfileScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/edit-profile',
+        builder: (context, state) => const EditProfileScreen(),
+      ),
       GoRoute(
         path: '/selfie',
         builder: (context, state) => const SelfieCaptureScreen(),
@@ -179,6 +216,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.listen(userProfileProvider, (_, _) => router.refresh());
   ref.onDispose(router.dispose);
   return router;
 });

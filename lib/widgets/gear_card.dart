@@ -123,7 +123,12 @@ class GearCard extends ConsumerWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${gear.category} · ${gear.specifications} · ${gear.hubName}',
+                      [
+                        gear.category,
+                        if (gear.specifications.trim().isNotEmpty)
+                          gear.specifications.trim(),
+                        gear.hubName,
+                      ].join(' · '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11, color: kSlateMoss),

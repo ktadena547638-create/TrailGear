@@ -1,4 +1,3 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import '../models/gear_item.dart';
 import '../providers/gear_service_provider.dart';
 import '../providers/gear_provider.dart';
-import '../providers/user_profile_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/error_mapper.dart';
 import '../widgets/admin_return_banner.dart';
@@ -117,30 +115,23 @@ class ManageGearScreen extends ConsumerWidget {
                   ),
                 ),
                 data: (items) {
-                  final uid = FirebaseAuth.instance.currentUser?.uid;
-                  final isAdmin =
-                      ref.watch(userProfileProvider).asData?.value['role'] ==
-                      'admin';
-                  final ownItems = isAdmin
-                      ? items
-                      : items.where((gear) => gear.vendorUid == uid).toList();
-                  if (ownItems.isEmpty) {
-                    return Center(
-                      child: Text(
-                        isAdmin
-                            ? 'No gear listings yet across any hub.'
-                            : 'No gear is listed for this vendor account.',
-                      ),
+                  if (items.isEmpty) {
+                    return const Center(
+                      child: Text('No gear listings yet across any hub.'),
                     );
                   }
                   return ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                    itemCount: ownItems.length,
+                    itemCount: items.length,
                     itemBuilder: (context, index) {
-                      final gear = ownItems[index];
+                      final gear = items[index];
                       return Card(
                         color: kPureWhite,
                         margin: const EdgeInsets.only(bottom: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: const BorderSide(color: kStoneBorder),
+                        ),
                         child: Column(
                           children: [
                             ListTile(
@@ -149,7 +140,9 @@ class ManageGearScreen extends ConsumerWidget {
                                 child: Icon(gear.icon, color: kPineGreen),
                               ),
                               title: Text(
-                                gear.name,
+                                gear.name.trim().isEmpty
+                                    ? 'Unnamed Gear'
+                                    : gear.name,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                 ),

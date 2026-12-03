@@ -1,11 +1,9 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../models/booking.dart';
 import '../providers/gear_provider.dart';
-import '../providers/user_profile_provider.dart';
 import '../providers/vendor_bookings_provider.dart';
+import '../utils/fleet_metrics.dart';
 import '../widgets/vendor_metric_card.dart';
 
 class VendorOverview extends ConsumerWidget {
@@ -16,33 +14,39 @@ class VendorOverview extends ConsumerWidget {
     final bookings =
         ref.watch(vendorBookingsProvider).asData?.value ?? const [];
     final gears = ref.watch(gearProvider).asData?.value ?? const [];
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final isAdmin =
-        ref.watch(userProfileProvider).asData?.value['role'] == 'admin';
-    final ownBookings = isAdmin
-        ? bookings
-        : bookings.where((b) => b.vendorUid == uid).toList();
-    final ownGear = isAdmin
-        ? gears
-        : gears.where((g) => g.vendorUid == uid).toList();
-    final active = ownBookings
-        .where((b) => b.status == BookingStatus.active)
-        .length;
-    final pending = ownBookings
-        .where((b) => b.status == BookingStatus.paid)
-        .length;
-    final stock = ownGear
-        .where((gear) => gear.canBeRented)
-        .fold<int>(0, (sum, gear) => sum + gear.stockCount);
+    final metrics = FleetMetrics.compute(gears: gears, bookings: bookings);
+
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: Row(
+      child: Column(
         children: [
-          VendorMetricCard(label: 'Active rentals', value: '$active'),
-          const SizedBox(width: 8),
-          VendorMetricCard(label: 'Pickups', value: '$pending'),
-          const SizedBox(width: 8),
-          VendorMetricCard(label: 'Rentable units', value: '$stock'),
+          Row(
+            children: [
+              VendorMetricCard(
+                label: 'Ready to Rent',
+                value: '${metrics.readyToRent}',
+              ),
+              const SizedBox(width: 8),
+              VendorMetricCard(
+                label: 'For Pickup',
+                value: '${metrics.forPickup}',
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              VendorMetricCard(
+                label: 'In Use',
+                value: '${metrics.inUse}',
+              ),
+              const SizedBox(width: 8),
+              VendorMetricCard(
+                label: 'Inactive / In Repair',
+                value: '${metrics.inactiveOrInRepair}',
+              ),
+            ],
+          ),
         ],
       ),
     );

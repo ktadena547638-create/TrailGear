@@ -1,13 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:camera/camera.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../config/env.dart';
 import '../providers/auth_service_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/error_mapper.dart';
+import '../widgets/profile_photo_picker.dart';
 import '../widgets/topo_painter.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -21,7 +23,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _name = TextEditingController();
+  final _username = TextEditingController();
+  final _phone = TextEditingController();
+  final _bio = TextEditingController();
   XFile? _selfie;
+  Uint8List? _selfieBytes;
   bool _registering = false;
   bool _busy = false;
   bool _obscure = true;
@@ -31,12 +37,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _email.dispose();
     _password.dispose();
     _name.dispose();
+    _username.dispose();
+    _phone.dispose();
+    _bio.dispose();
     super.dispose();
   }
 
-  Future<void> _captureSelfie() async {
-    final selfie = await context.push<XFile?>('/selfie');
-    if (selfie != null && mounted) setState(() => _selfie = selfie);
+  Future<void> _pickPhoto() async {
+    try {
+      final result = await showProfilePhotoSheet(
+        context,
+        hasPhoto: _selfieBytes != null,
+      );
+      if (result == null || !mounted) return;
+      if (result.removed) {
+        _removeSelfie();
+        return;
+      }
+      setState(() {
+        _selfie = result.file;
+        _selfieBytes = result.previewBytes;
+      });
+    } catch (error) {
+      _showMessage('Could not load photo: ${ErrorMapper.message(error)}');
+    }
+  }
+
+  void _removeSelfie() {
+    setState(() {
+      _selfie = null;
+      _selfieBytes = null;
+    });
   }
 
   Future<void> _submit() async {
@@ -49,6 +80,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       _showMessage('Enter your full name.');
       return;
     }
+    if (_registering &&
+        _username.text.trim().replaceFirst(RegExp(r'^@+'), '').isEmpty) {
+      _showMessage('Choose a username.');
+      return;
+    }
     setState(() => _busy = true);
     try {
       final service = ref.read(authServiceProvider);
@@ -57,6 +93,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           email: _email.text,
           password: _password.text,
           displayName: _name.text,
+          username: _username.text,
+          phone: _phone.text,
+          bio: _bio.text,
           selfie: _selfie,
         );
       } else {
@@ -211,6 +250,39 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                        TextField(
+                          controller: _username,
+                          decoration: const InputDecoration(
+                            labelText: 'Username',
+                            hintText: 'e.g. trail_explorer',
+                            prefixIcon: Icon(Icons.alternate_email),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _phone,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'Phone number (optional)',
+                            prefixIcon: Icon(Icons.phone_outlined),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _bio,
+                          minLines: 1,
+                          maxLines: 2,
+                          textCapitalization: TextCapitalization.sentences,
+                          decoration: const InputDecoration(
+                            labelText: 'Bio (optional)',
+                            prefixIcon: Icon(Icons.notes_outlined),
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                       ],
                       TextField(
                         controller: _email,
@@ -246,23 +318,93 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ),
                       if (_registering) ...[
                         const SizedBox(height: 16),
-                        OutlinedButton.icon(
-                          onPressed: _busy ? null : _captureSelfie,
-                          icon: Icon(
-                            _selfie == null
-                                ? Icons.camera_front
-                                : Icons.check_circle_outline,
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: kChalkWhite,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: kStoneBorder),
                           ),
-                          label: Text(
-                            _selfie == null
-                                ? 'Capture front-camera selfie'
-                                : 'Selfie captured',
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 32,
+                                    backgroundColor: kLightGreen,
+                                    backgroundImage: _selfieBytes != null
+                                        ? MemoryImage(_selfieBytes!)
+                                        : null,
+                                    child: _selfieBytes == null
+                                        ? const Icon(
+                                            Icons.person_outline,
+                                            size: 32,
+                                            color: kPineGreen,
+                                          )
+                                        : null,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _selfieBytes == null
+                                              ? 'Profile selfie (optional)'
+                                              : 'Selfie ready',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color: kTrailCharcoal,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        const Text(
+                                          'Stored as a 1:1 low-res JPEG with your profile.',
+                                          style: TextStyle(
+                                            color: kSlateMoss,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 10,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: _busy ? null : _pickPhoto,
+                                    icon: const Icon(
+                                      Icons.add_a_photo_outlined,
+                                      size: 18,
+                                    ),
+                                    label: Text(
+                                      _selfieBytes == null
+                                          ? 'Add Photo'
+                                          : 'Retake / Change',
+                                    ),
+                                  ),
+                                  if (_selfieBytes != null)
+                                    TextButton.icon(
+                                      onPressed: _busy ? null : _removeSelfie,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: kAlertRed,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 18,
+                                      ),
+                                      label: const Text('Remove'),
+                                    ),
+                                ],
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Selfie is optional. Captured JPEGs stay in the local Firebase project.',
-                          style: TextStyle(color: kSlateMoss, fontSize: 12),
                         ),
                       ],
                       const SizedBox(height: 20),
@@ -280,7 +422,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                 _registering ? Icons.how_to_reg : Icons.login,
                               ),
                         label: Text(
-                          _registering ? 'Create renter account' : 'Sign in',
+                          _registering ? 'Create account' : 'Sign in',
                         ),
                       ),
                       const SizedBox(height: 12),

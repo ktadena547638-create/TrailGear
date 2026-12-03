@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "179878212521-dp5ldom39r083ahccdssiklh19hi8j72.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "ph.trailgear.app",
+            "certificate_hash": "5280fc2e7f9e3c7e3f1dcd2734220c950b781cd5"
+          }
+        },
+        {
           "client_id": "179878212521-hqmbbes2gthl858t58ek7fjvgqk1odp3.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

@@ -427,6 +427,11 @@ class BookingService {
 
         transaction.update(bSnap.reference, {
           'status': newStatus,
+          if (succeeds) ...{
+            'paymentStatus': 'paid',
+            'paymentMethod': 'TrailGear Pay / Pay at Hub',
+            'paidAt': FieldValue.serverTimestamp(),
+          },
           'noMoneyMoved': true,
           'updatedAt': FieldValue.serverTimestamp(),
         });
@@ -519,6 +524,54 @@ class BookingService {
     );
   }
 
+  Future<void> confirmPickup(String bookingId) async {
+    final bookingRef = _firestore.collection('bookings').doc(bookingId);
+
+    await _firestore.runTransaction((transaction) async {
+      final bookingSnap = await transaction.get(bookingRef);
+      if (!bookingSnap.exists) {
+        throw StateError('Booking not found.');
+      }
+      final data = bookingSnap.data()!;
+      final status = data['status'] as String?;
+      if (status != 'paid' && status != 'ready_for_pickup') {
+        throw StateError(
+          'Booking must be paid / ready for pickup before starting rental (current: $status).',
+        );
+      }
+
+      final gearId = data['gearId'] as String? ?? '';
+      final gearRef = _firestore.collection('gear').doc(gearId);
+      final gearSnap = gearId.isNotEmpty
+          ? await transaction.get(gearRef)
+          : null;
+
+      transaction.update(bookingRef, {
+        'status': 'active',
+        'activatedAt': FieldValue.serverTimestamp(),
+        'pickedUpAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      if (gearSnap != null && gearSnap.exists) {
+        final slots = List<Map<String, dynamic>>.from(
+          (gearSnap.data()?['occupiedSlots'] as List<dynamic>? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)),
+        );
+        for (final slot in slots) {
+          if (slot['bookingId'] == bookingId) {
+            slot['status'] = 'active';
+          }
+        }
+        transaction.update(gearRef, {
+          'occupiedSlots': slots,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+  }
+
   Future<void> verifyHandover({
     required String bookingId,
     required String renterUid,
@@ -544,9 +597,10 @@ class BookingService {
       if (data['renterUid'] != renterUid || data['gearId'] != gearId) {
         throw StateError('Pass details do not match this booking.');
       }
-      if (data['status'] != 'paid') {
+      final status = data['status'] as String?;
+      if (status != 'paid' && status != 'ready_for_pickup') {
         throw StateError(
-          'Booking must be in paid status before handover (current: ${data['status']}).',
+          'Booking must be in paid status before handover (current: $status).',
         );
       }
 
@@ -565,6 +619,7 @@ class BookingService {
       transaction.update(bookingRef, {
         'status': 'active',
         'activatedAt': FieldValue.serverTimestamp(),
+        'pickedUpAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
       if (gearSnap.exists) {
@@ -587,7 +642,8 @@ class BookingService {
         throw StateError('Booking not found.');
       }
       final data = bookingSnap.data()!;
-      if (data['status'] != 'active') {
+      final status = data['status'] as String?;
+      if (status != 'active' && status != 'in_use') {
         throw StateError('Only active rentals can be returned.');
       }
 

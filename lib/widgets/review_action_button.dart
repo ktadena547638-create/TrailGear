@@ -105,11 +105,19 @@ class _ReviewDialogState extends State<_ReviewDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
+            mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: List.generate(
               5,
               (index) => IconButton(
                 onPressed: () => setState(() => _rating = index + 1),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                visualDensity: VisualDensity.compact,
+                iconSize: 28,
                 icon: Icon(
                   index < _rating ? Icons.star : Icons.star_border,
                   color: kSafetyOrange,
@@ -122,10 +130,9 @@ class _ReviewDialogState extends State<_ReviewDialog> {
             minLines: 3,
             maxLines: 5,
             maxLength: 1000,
-            decoration: const InputDecoration(labelText: 'Your review'),
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Write a short review'
-                : null,
+            decoration: const InputDecoration(
+              labelText: 'Your review (optional)',
+            ),
           ),
         ],
       ),

@@ -37,6 +37,10 @@ class Booking extends Equatable {
     double? agreedRate,
     this.addOns = const [],
     this.checkoutId,
+    this.paymentStatus,
+    this.paymentMethod,
+    this.pickedUpAt,
+    this.returnedAt,
   }) : rentalUnits = rentalUnits ?? rentalHours,
        agreedRate = agreedRate ?? 0;
 
@@ -62,6 +66,10 @@ class Booking extends Equatable {
   final double agreedRate;
   final List<GearAddOn> addOns;
   final String? checkoutId;
+  final String? paymentStatus;
+  final String? paymentMethod;
+  final DateTime? pickedUpAt;
+  final DateTime? returnedAt;
 
   factory Booking.fromDocument(
     DocumentSnapshot<Map<String, dynamic>> document,
@@ -89,7 +97,7 @@ class Booking extends Equatable {
       serverTimestamp: time('serverTimestamp'),
       startAt: time('startAt') ?? DateTime.now(),
       endAt: time('endAt') ?? DateTime.now(),
-      activatedAt: time('activatedAt'),
+      activatedAt: time('activatedAt') ?? time('pickedUpAt'),
       billingUnit: data['billingUnit'] as String? ?? 'hourly',
       rentalUnits:
           (data['rentalUnits'] as num?)?.toInt() ??
@@ -105,6 +113,10 @@ class Booking extends Equatable {
           .map((item) => GearAddOn.fromMap(Map<String, dynamic>.from(item)))
           .toList(),
       checkoutId: data['checkoutId'] as String?,
+      paymentStatus: data['paymentStatus'] as String?,
+      paymentMethod: data['paymentMethod'] as String?,
+      pickedUpAt: time('pickedUpAt') ?? time('activatedAt'),
+      returnedAt: time('returnedAt'),
     );
   }
 
@@ -132,13 +144,17 @@ class Booking extends Equatable {
     agreedRate,
     addOns,
     checkoutId,
+    paymentStatus,
+    paymentMethod,
+    pickedUpAt,
+    returnedAt,
   ];
 }
 
 BookingStatus bookingStatusFromString(String? value) => switch (value) {
   'pending' || 'pending_payment' => BookingStatus.pending,
-  'paid' => BookingStatus.paid,
-  'active' => BookingStatus.active,
+  'paid' || 'ready_for_pickup' => BookingStatus.paid,
+  'active' || 'in_use' => BookingStatus.active,
   'returned' => BookingStatus.returned,
   'cancelled' || 'canceled' => BookingStatus.cancelled,
   'expired' => BookingStatus.expired,

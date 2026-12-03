@@ -1,6 +1,11 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:go_router/go_router.dart';
+import 'package:image/image.dart' as img;
 
 import '../theme/app_colors.dart';
 
@@ -51,7 +56,8 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
     setState(() => _capturing = true);
     try {
       final photo = await controller.takePicture();
-      if (mounted) context.pop(photo);
+      final croppedPhoto = await _cropToSquareJpeg(photo);
+      if (mounted) context.pop(croppedPhoto);
     } catch (error) {
       if (mounted) {
         setState(() => _error = error);
@@ -62,6 +68,32 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
     } finally {
       if (mounted) setState(() => _capturing = false);
     }
+  }
+
+  Future<XFile> _cropToSquareJpeg(XFile photo) async {
+    final rawBytes = await photo.readAsBytes();
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) return photo;
+
+    final oriented = img.bakeOrientation(decoded);
+    final size = math.min(oriented.width, oriented.height);
+    final cropped = img.copyCrop(
+      oriented,
+      x: (oriented.width - size) ~/ 2,
+      y: (oriented.height - size) ~/ 2,
+      width: size,
+      height: size,
+    );
+    final resized = size > 480
+        ? img.copyResize(cropped, width: 480, height: 480)
+        : cropped;
+
+    final jpgBytes = Uint8List.fromList(img.encodeJpg(resized, quality: 82));
+    if (!kIsWeb && photo.path.isNotEmpty) {
+      await File(photo.path).writeAsBytes(jpgBytes, flush: true);
+      return XFile(photo.path, mimeType: 'image/jpeg', name: 'selfie.jpg');
+    }
+    return XFile.fromData(jpgBytes, mimeType: 'image/jpeg', name: 'selfie.jpg');
   }
 
   @override
@@ -87,11 +119,26 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
                 children: [
                   Expanded(
                     child: Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: AspectRatio(
-                          aspectRatio: controller.value.aspectRatio,
-                          child: CameraPreview(controller),
+                          aspectRatio: 1,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: FittedBox(
+                              fit: BoxFit.cover,
+                              clipBehavior: Clip.hardEdge,
+                              child: SizedBox(
+                                width: 320,
+                                height:
+                                    320 /
+                                    (controller.value.aspectRatio > 0
+                                        ? 1 / controller.value.aspectRatio
+                                        : 0.75),
+                                child: CameraPreview(controller),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),

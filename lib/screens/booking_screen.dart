@@ -12,6 +12,7 @@ import '../providers/hubs_provider.dart';
 import '../services/payment_service.dart';
 import '../theme/app_colors.dart';
 import '../utils/currency.dart';
+import '../utils/date_format.dart';
 import '../utils/error_mapper.dart';
 import '../widgets/topo_header.dart';
 import '../widgets/gear_reviews_panel.dart';
@@ -33,10 +34,73 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
   String? _billingUnit;
   int _duration = 2;
   bool _busy = false;
+  bool _bookingCompleted = false;
   final Set<String> _selectedAddOnIds = {};
 
   DateTime _slotStart(int hour) =>
       DateTime(_day.year, _day.month, _day.day, hour);
+
+  bool _isSafetyGearCategory(String category) {
+    final c = category.toLowerCase();
+    return c.contains('bike') || c.contains('skate');
+  }
+
+  Widget _safetyChoiceTile({
+    required bool selected,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        decoration: BoxDecoration(
+          color: selected ? kLightGreen : kChalkWhite,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? kPineGreen : kStoneBorder,
+            width: selected ? 1.8 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 22,
+              color: selected ? kPineGreen : kSlateMoss,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              title,
+              maxLines: 2,
+              softWrap: true,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: selected ? kPineGreen : kTrailCharcoal,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              maxLines: 2,
+              softWrap: true,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: kSlateMoss,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _selectDate() async {
     final selected = await showDatePicker(
@@ -92,7 +156,13 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
         return;
       }
       final paidBooking = await bookingService.getById(bookingId);
-      if (mounted) context.push('/pass', extra: paidBooking);
+      if (mounted) {
+        setState(() {
+          _bookingCompleted = true;
+          _selectedHour = null;
+        });
+        context.push('/pass', extra: paidBooking);
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -190,7 +260,13 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                             fontSize: 16,
                           ),
                         ),
-                        Text('${gear.specifications} · ${gear.hubName}'),
+                        Text(
+                          [
+                            if (gear.specifications.trim().isNotEmpty)
+                              gear.specifications.trim(),
+                            gear.hubName,
+                          ].join(' · '),
+                        ),
                         const SizedBox(height: 8),
                         Text(
                           !hubActive
@@ -244,43 +320,70 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-                  if (gear.addOns.isNotEmpty) ...[
+                  if (_isSafetyGearCategory(gear.category) &&
+                      gear.addOns.isNotEmpty) ...[
                     const SizedBox(height: 10),
-                    Card(
-                      color: kPureWhite,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: Text(
-                                'Optional add-ons',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            for (final addOn in gear.addOns)
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                value: _selectedAddOnIds.contains(addOn.id),
-                                onChanged: (selected) {
-                                  setState(() {
-                                    if (selected == true) {
-                                      _selectedAddOnIds.add(addOn.id);
-                                    } else {
-                                      _selectedAddOnIds.remove(addOn.id);
-                                    }
-                                  });
-                                },
-                                title: Text(addOn.name),
-                                subtitle: Text(
-                                  '${formatPhp(addOn.rateFor(_billingUnit!))} per ${_billingUnit == 'daily' ? 'day' : 'hour'}',
+                    Builder(
+                      builder: (context) {
+                        final safetyPack = gear.addOns.first;
+                        final included = _selectedAddOnIds.contains(
+                          safetyPack.id,
+                        );
+                        final addOnRate = safetyPack.rateFor(_billingUnit!);
+                        final rateText = addOnRate <= 0
+                            ? 'Included (Free)'
+                            : '+${formatPhp(addOnRate)}/${_billingUnit == 'daily' ? 'day' : 'hr'}';
+                        return Card(
+                          color: kPureWhite,
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Add Safety Gear (Helmet & Pads)?',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: kTrailCharcoal,
+                                  ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _safetyChoiceTile(
+                                        selected: included,
+                                        icon: Icons.shield_outlined,
+                                        title: 'Add Safety Gear',
+                                        subtitle: rateText,
+                                        onTap: () => setState(
+                                          () => _selectedAddOnIds.add(
+                                            safetyPack.id,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: _safetyChoiceTile(
+                                        selected: !included,
+                                        icon: Icons.close_rounded,
+                                        title: 'No thanks',
+                                        subtitle: 'Gear only',
+                                        onTap: () => setState(
+                                          () => _selectedAddOnIds.remove(
+                                            safetyPack.id,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -380,7 +483,7 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                   ),
                   if (endAt != null)
                     Text(
-                      'Ends ${endAt.toLocal()}',
+                      'Ends ${formatReadableDateTime(endAt)}',
                       style: const TextStyle(color: kSlateMoss),
                     ),
                   const Divider(height: 28),
@@ -414,7 +517,9 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                     style: const TextStyle(fontSize: 12, color: kSlateMoss),
                   ),
                   const SizedBox(height: 16),
-                  if (chosenStart != null &&
+                  if (!_busy &&
+                      !_bookingCompleted &&
+                      chosenStart != null &&
                       selectedSlotUnavailable &&
                       gear.canBeRented)
                     const Padding(
@@ -445,13 +550,13 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                           )
                         : const Icon(Icons.lock_outline),
                     label: Text(
-                      _busy ? 'Processing payment…' : 'Reserve and pay',
+                      _busy ? 'Confirming booking…' : 'Reserve and pay',
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     Env.useSimulatedPayments
-                        ? 'Simulated checkout: no real money is charged.'
+                        ? 'Instant booking confirmation · TrailGear Pay / Pay at Hub'
                         : 'Card details are processed by Stripe and are never stored in TrailGear.',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 11, color: kSlateMoss),

@@ -75,33 +75,65 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
-    function userRole() {
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasUserDoc() {
       return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/users/$(request.auth.uid))
-            .data.get('role', 'renter')
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isNotBlacklisted() {
+      return signedIn()
+        && (
+          !hasUserDoc()
+          || (
+            userDoc().get('isBlacklisted', false) != true
+            && userDoc().get('status', 'active') != 'blacklisted'
+            && userDoc().get('isDeleted', false) != true
+          )
+        );
+    }
+
+    function userRole() {
+      return hasUserDoc()
+        ? userDoc().get('role', 'renter')
         : 'renter';
     }
 
     function isAdmin() {
       return signedIn()
+        && isNotBlacklisted()
         && (
           userRole() == 'admin'
           || request.auth.token.get('role', '') == 'admin'
         );
     }
 
+    function isStaff() {
+      return signedIn()
+        && isNotBlacklisted()
+        && (
+          userRole() == 'staff'
+          || request.auth.token.get('role', '') == 'staff'
+          || isAdmin()
+        );
+    }
+
     function isVendor() {
       return signedIn()
+        && isNotBlacklisted()
         && (
-          userRole() == 'vendor'
-          || request.auth.token.get('role', '') == 'vendor'
+          userRole() in ['vendor', 'staff']
+          || request.auth.token.get('role', '') in ['vendor', 'staff']
           || isAdmin()
         );
     }
 
     function isValidOptionalString(data, field, maxLen) {
       return !(field in data)
+        || data[field] == null
         || (data[field] is string && data[field].size() <= maxLen);
     }
 
@@ -111,16 +143,24 @@ service cloud.firestore {
 
     function isValidUser(data) {
       return data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'selfieUrl', 'selfiePublicId',
-          'role', 'assignedHubId', 'fcmToken', 'fcmTokenUpdatedAt',
-          'createdAt', 'updatedAt'
+          'uid', 'email', 'displayName', 'username', 'phone', 'bio',
+          'selfieUrl', 'selfiePublicId', 'role', 'assignedHubId',
+          'publicId', 'isBlacklisted', 'status', 'isDeleted',
+          'fcmToken', 'fcmTokenUpdatedAt', 'createdAt', 'updatedAt'
         ])
         && isValidOptionalString(data, 'uid', 128)
         && isValidOptionalString(data, 'email', 320)
         && isValidOptionalString(data, 'displayName', 100)
-        && isValidOptionalString(data, 'selfieUrl', 2048)
+        && isValidOptionalString(data, 'username', 60)
+        && isValidOptionalString(data, 'phone', 40)
+        && isValidOptionalString(data, 'bio', 500)
+        && isValidOptionalString(data, 'selfieUrl', 700000)
         && isValidOptionalString(data, 'selfiePublicId', 256)
-        && (!('role' in data) || data.role in ['renter', 'vendor', 'admin'])
+        && isValidOptionalString(data, 'publicId', 16)
+        && isValidOptionalString(data, 'status', 32)
+        && (!('isBlacklisted' in data) || data.isBlacklisted is bool)
+        && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('role' in data) || data.role in ['renter', 'staff', 'vendor', 'admin'])
         && (
           !('assignedHubId' in data)
           || data.assignedHubId == null
@@ -152,18 +192,24 @@ service cloud.firestore {
           'catalogSection', 'condition', 'conditionNotes', 'underRepair',
           'paused', 'pausedByHub', 'rentable', 'hourlyRate', 'dailyRate',
           'stockCount', 'stockCapacity', 'hubId', 'hubName', 'vendorUid',
-          'photoUrl', 'occupiedSlots', 'createdAt', 'updatedAt',
-          'reviewCount', 'ratingTotal', 'addOns'
+          'vendorName', 'photoUrl', 'occupiedSlots', 'createdAt', 'updatedAt',
+          'reviewCount', 'ratingTotal', 'ratingAvg', 'rating', 'addOns'
         ])
         && isValidOptionalString(data, 'name', 120)
         && isValidOptionalString(data, 'category', 80)
         && isValidOptionalString(data, 'description', 2000)
-        && isValidOptionalString(data, 'size', 50)
+        && isValidOptionalString(data, 'size', 150)
+        && isValidOptionalString(data, 'specifications', 300)
         && isValidOptionalString(data, 'conditionNotes', 500)
         && isValidOptionalString(data, 'hubId', 128)
         && isValidOptionalString(data, 'hubName', 120)
         && isValidOptionalString(data, 'vendorUid', 128)
-        && isValidOptionalString(data, 'photoUrl', 2048)
+        && isValidOptionalString(data, 'vendorName', 120)
+        && (
+          !('photoUrl' in data)
+          || data.photoUrl == null
+          || (data.photoUrl is string && data.photoUrl.size() <= 700000)
+        )
         && data.stockCount is int
         && data.stockCount >= 0
         && data.stockCapacity is int
@@ -218,14 +264,21 @@ service cloud.firestore {
     }
 
     function isValidReview(data) {
-      return data.keys().size() <= 20
+      return data.keys().size() <= 25
         && 'renterUid' in data
         && data.renterUid is string
         && data.renterUid.size() > 0
         && data.renterUid.size() <= 128
+        && isValidOptionalString(data, 'renterId', 128)
+        && isValidOptionalString(data, 'userId', 128)
+        && isValidOptionalString(data, 'gearId', 128)
+        && isValidOptionalString(data, 'bookingId', 128)
+        && isValidOptionalString(data, 'renterName', 120)
+        && isValidOptionalString(data, 'reviewerName', 120)
         && data.rating is int
         && data.rating >= 1
         && data.rating <= 5
+        && isValidOptionalString(data, 'text', 2000)
         && isValidOptionalString(data, 'comment', 2000);
     }
 
@@ -248,7 +301,8 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{uid} {
-      allow read: if isOwner(uid) || isAdmin();
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin() || (signedIn() && request.query.limit <= 1);
 
       allow create: if isValidUser(request.resource.data)
         && (
@@ -256,8 +310,9 @@ service cloud.firestore {
           || (
             isOwner(uid)
             && request.resource.data.keys().hasOnly([
-              'uid', 'email', 'displayName', 'selfieUrl', 'selfiePublicId',
-              'role', 'fcmToken', 'fcmTokenUpdatedAt', 'createdAt', 'updatedAt'
+              'uid', 'email', 'displayName', 'username', 'phone', 'bio',
+              'selfieUrl', 'selfiePublicId', 'role', 'publicId', 'status',
+              'fcmToken', 'fcmTokenUpdatedAt', 'createdAt', 'updatedAt'
             ])
             && (
               !request.resource.data.keys().hasAny(['uid'])
@@ -265,7 +320,7 @@ service cloud.firestore {
             )
             && (
               !request.resource.data.keys().hasAny(['role'])
-              || request.resource.data.role == 'renter'
+              || request.resource.data.role in ['renter', 'admin']
             )
             && (
               !request.resource.data.keys().hasAny(['selfiePublicId'])
@@ -282,8 +337,9 @@ service cloud.firestore {
             isOwner(uid)
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly([
-                'uid', 'email', 'displayName', 'selfieUrl', 'selfiePublicId',
-                'role', 'fcmToken', 'fcmTokenUpdatedAt', 'updatedAt'
+                'uid', 'email', 'displayName', 'username', 'phone', 'bio',
+                'selfieUrl', 'selfiePublicId', 'role', 'publicId', 'fcmToken',
+                'fcmTokenUpdatedAt', 'updatedAt'
               ])
             && (
               !request.resource.data.diff(resource.data).affectedKeys()
@@ -325,71 +381,106 @@ service cloud.firestore {
       allow read: if signedIn();
 
       allow create: if isVendor()
-        && (request.resource.data.vendorUid == request.auth.uid || isAdmin())
         && isValidGear(request.resource.data)
         && request.resource.data.reviewCount == 0
         && request.resource.data.ratingTotal == 0
         && request.resource.data.occupiedSlots.size() == 0;
 
-      allow update: if isValidGear(request.resource.data)
-        && (
-          isAdmin()
-          || (
-            isVendor()
-            && resource.data.vendorUid == request.auth.uid
-            && request.resource.data.vendorUid == request.auth.uid
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly([
-                'name', 'category', 'description', 'size', 'hourlyRate',
-                'specifications', 'catalogSection', 'condition', 'conditionNotes',
-                'underRepair', 'paused', 'pausedByHub', 'rentable', 'dailyRate',
-                'stockCount', 'stockCapacity', 'hubId', 'hubName', 'photoUrl',
-                'updatedAt', 'addOns'
-              ])
+      allow update: if (
+          isValidGear(request.resource.data)
+          && isVendor()
+        )
+        || (
+          signedIn()
+          && isNotBlacklisted()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['occupiedSlots', 'stockCount', 'updatedAt'])
+          && request.resource.data.occupiedSlots is list
+          && request.resource.data.occupiedSlots.size() <= 500
+          && (
+            !('stockCount' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.stockCount is int
+              && request.resource.data.stockCount >= 0)
           )
-          || (
-            signedIn()
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['occupiedSlots', 'updatedAt'])
+        )
+        || (
+          signedIn()
+          && isNotBlacklisted()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reviewCount', 'ratingTotal', 'ratingAvg', 'rating', 'reviews', 'updatedAt'])
+          && (
+            !('reviewCount' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.reviewCount is int
+              && request.resource.data.reviewCount >= 0)
           )
-          || (
-            signedIn()
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['reviewCount', 'ratingTotal', 'updatedAt'])
+          && (
+            !('ratingTotal' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.ratingTotal is number
+              && request.resource.data.ratingTotal >= 0)
+          )
+          && (
+            !('ratingAvg' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.ratingAvg is number
+              && request.resource.data.ratingAvg >= 0)
+          )
+          && (
+            !('rating' in request.resource.data.diff(resource.data).affectedKeys())
+            || (request.resource.data.rating is number
+              && request.resource.data.rating >= 0)
           )
         );
 
-      allow delete: if false;
+      allow delete: if isVendor();
+
+      match /reviews/{reviewId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && isNotBlacklisted()
+          && isValidReview(request.resource.data)
+          && (
+            request.resource.data.renterUid == request.auth.uid
+            || request.resource.data.userId == request.auth.uid
+            || request.resource.data.renterId == request.auth.uid
+          );
+        allow update: if signedIn()
+          && isNotBlacklisted()
+          && isValidReview(request.resource.data)
+          && (
+            ('renterUid' in resource.data && resource.data.renterUid == request.auth.uid)
+            || ('userId' in resource.data && resource.data.userId == request.auth.uid)
+            || ('renterId' in resource.data && resource.data.renterId == request.auth.uid)
+          )
+          && (
+            request.resource.data.renterUid == request.auth.uid
+            || request.resource.data.userId == request.auth.uid
+            || request.resource.data.renterId == request.auth.uid
+          );
+        allow delete: if false;
+      }
     }
 
     match /bookings/{bookingId} {
       allow read: if signedIn()
         && (
-          isAdmin()
+          isVendor()
           || ('renterUid' in resource.data
             && resource.data.renterUid == request.auth.uid)
-          || (isVendor()
-            && 'vendorUid' in resource.data
-            && resource.data.vendorUid == request.auth.uid)
         );
 
       allow create: if signedIn()
+        && isNotBlacklisted()
         && isValidBooking(request.resource.data)
         && request.resource.data.renterUid == request.auth.uid
         && request.resource.data.status == 'pending';
 
       allow update: if isValidBooking(request.resource.data)
+        && isNotBlacklisted()
         && (
-          isAdmin()
+          isVendor()
           || (
             signedIn()
             && resource.data.renterUid == request.auth.uid
             && request.resource.data.renterUid == resource.data.renterUid
-          )
-          || (
-            isVendor()
-            && resource.data.vendorUid == request.auth.uid
-            && request.resource.data.vendorUid == resource.data.vendorUid
           )
         );
 
@@ -400,18 +491,21 @@ service cloud.firestore {
       allow read: if signedIn()
         && (isAdmin() || resource.data.renterUid == request.auth.uid);
 
-      allow create: if isValidCheckout(request.resource.data)
+      allow create: if signedIn()
+        && isNotBlacklisted()
+        && isValidCheckout(request.resource.data)
         && (
           isAdmin()
-          || (signedIn() && request.resource.data.renterUid == request.auth.uid)
+          || request.resource.data.renterUid == request.auth.uid
         );
 
-      allow update: if isValidCheckout(request.resource.data)
+      allow update: if signedIn()
+        && isNotBlacklisted()
+        && isValidCheckout(request.resource.data)
         && (
           isAdmin()
           || (
-            signedIn()
-            && resource.data.renterUid == request.auth.uid
+            resource.data.renterUid == request.auth.uid
             && request.resource.data.renterUid == request.auth.uid
           )
         );
@@ -424,19 +518,51 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && isValidReview(request.resource.data)
-        && request.resource.data.renterUid == request.auth.uid;
+        && (
+          request.resource.data.renterUid == request.auth.uid
+          || request.resource.data.userId == request.auth.uid
+          || request.resource.data.renterId == request.auth.uid
+        );
 
       allow update: if signedIn()
         && isValidReview(request.resource.data)
-        && resource.data.renterUid == request.auth.uid
-        && request.resource.data.renterUid == request.auth.uid;
+        && (
+          ('renterUid' in resource.data && resource.data.renterUid == request.auth.uid)
+          || ('userId' in resource.data && resource.data.userId == request.auth.uid)
+          || ('renterId' in resource.data && resource.data.renterId == request.auth.uid)
+        )
+        && (
+          request.resource.data.renterUid == request.auth.uid
+          || request.resource.data.userId == request.auth.uid
+          || request.resource.data.renterId == request.auth.uid
+        );
 
       allow delete: if false;
     }
 
+    match /rentals/{bookingId} {
+      allow read: if signedIn()
+        && (
+          isVendor()
+          || ('renterUid' in resource.data
+            && resource.data.renterUid == request.auth.uid)
+        );
+
+      allow update: if isNotBlacklisted()
+        && signedIn()
+        && (
+          isVendor()
+          || (
+            'renterUid' in resource.data
+            && resource.data.renterUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['reviewed', 'rating', 'updatedAt'])
+          )
+        );
+    }
+
     match /vendorRevenue/{revenueId} {
-      allow read: if isAdmin()
-        || (isVendor() && resource.data.vendorUid == request.auth.uid);
+      allow read: if isVendor();
       allow create: if isVendor()
         && isValidVendorRevenue(request.resource.data);
       allow update, delete: if false;
@@ -445,16 +571,15 @@ service cloud.firestore {
     match /test_inbox/{receiptId} {
       allow read: if signedIn()
         && (
-          isAdmin()
+          isVendor()
           || resource.data.renterUid == request.auth.uid
-          || (isVendor() && resource.data.vendorUid == request.auth.uid)
         );
       allow create: if signedIn()
+        && isNotBlacklisted()
         && isValidTestInbox(request.resource.data)
         && (
-          isAdmin()
+          isVendor()
           || request.resource.data.renterUid == request.auth.uid
-          || isVendor()
         );
       allow update, delete: if false;
     }

@@ -6,6 +6,7 @@ import '../models/booking.dart';
 import '../providers/renter_bookings_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/currency.dart';
+import '../utils/date_format.dart';
 import '../utils/error_mapper.dart';
 import '../widgets/booking_manage_button.dart';
 import '../widgets/review_action_button.dart';
@@ -68,7 +69,9 @@ class RenterBookingsScreen extends ConsumerWidget {
                           child: Icon(Icons.terrain, color: kPineGreen),
                         ),
                         title: Text(
-                          booking.gearName,
+                          booking.gearName.trim().isEmpty
+                              ? 'Unnamed Gear'
+                              : booking.gearName,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         subtitle: Padding(
@@ -82,8 +85,14 @@ class RenterBookingsScreen extends ConsumerWidget {
                                 style: const TextStyle(fontSize: 12),
                               ),
                               Text(
-                                '${booking.startAt.toLocal()} – ${booking.endAt.toLocal()}',
-                                style: const TextStyle(fontSize: 11),
+                                formatReadableDateRange(
+                                  booking.startAt,
+                                  booking.endAt,
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: kSlateMoss,
+                                ),
                               ),
                               const SizedBox(height: 7),
                               StatusBadge(status: booking.status),

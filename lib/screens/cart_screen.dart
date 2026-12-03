@@ -31,6 +31,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   int _duration = 2;
   int? _pickupHour;
   bool _busy = false;
+  bool _bookingCompleted = false;
 
   DateTime _startAt(int hour) =>
       DateTime(_pickupDate.year, _pickupDate.month, _pickupDate.day, hour);
@@ -133,6 +134,10 @@ class _CartScreenState extends ConsumerState<CartScreen> {
         bookings.add(await service.getById(id));
       }
       if (!mounted) return;
+      setState(() {
+        _bookingCompleted = true;
+        _pickupHour = null;
+      });
       ref.read(rentalCartProvider.notifier).clear();
       context.push('/pass', extra: bookings);
     } catch (error) {
@@ -375,7 +380,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  if (selectedSlotUnavailable)
+                  if (!_busy && !_bookingCompleted && selectedSlotUnavailable)
                     const Padding(
                       padding: EdgeInsets.only(bottom: 8),
                       child: Text(
@@ -400,13 +405,13 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                             ),
                           )
                         : const Icon(Icons.lock_outline),
-                    label: Text(_busy ? 'Processing…' : 'Reserve all and pay'),
+                    label: Text(_busy ? 'Confirming…' : 'Reserve all and pay'),
                   ),
                   if (Env.useSimulatedPayments)
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                        'Simulated payment is active. No real money is charged.',
+                        'Instant booking confirmation · TrailGear Pay / Pay at Hub',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: kSlateMoss),
                       ),
@@ -426,7 +431,12 @@ class _CartScreenState extends ConsumerState<CartScreen> {
         style: const TextStyle(fontWeight: FontWeight.bold),
       ),
       subtitle: Text(
-        '${entry.gear.category} · ${entry.gear.specifications} · ${entry.gear.hubName}',
+        [
+          entry.gear.category,
+          if (entry.gear.specifications.trim().isNotEmpty)
+            entry.gear.specifications.trim(),
+          entry.gear.hubName,
+        ].join(' · '),
       ),
       trailing: IconButton(
         tooltip: 'Remove ${entry.gear.name}',
@@ -436,33 +446,94 @@ class _CartScreenState extends ConsumerState<CartScreen> {
       ),
       childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
       children: [
-        if (entry.gear.addOns.isEmpty)
+        if (!(entry.gear.category.toLowerCase().contains('bike') ||
+                entry.gear.category.toLowerCase().contains('skate')) ||
+            entry.gear.addOns.isEmpty)
           const Align(
             alignment: Alignment.centerLeft,
-            child: Text('No optional add-ons for this item.'),
+            child: Text('No safety gear add-ons for this item.'),
           )
         else ...[
           const Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              'Optional add-ons',
+              'Add Safety Gear (Helmet & Pads)?',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
-          for (final addOn in entry.gear.addOns)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: entry.addOnIds.contains(addOn.id),
-              onChanged: (selected) => ref
-                  .read(rentalCartProvider.notifier)
-                  .setAddOnSelected(entry.gear.id, addOn.id, selected ?? false),
-              title: Text(addOn.name),
-              subtitle: _billingUnit == null
-                  ? null
-                  : Text(
-                      '${formatPhp(addOn.rateFor(_billingUnit!))} per ${_billingUnit == 'daily' ? 'day' : 'hour'}',
+          const SizedBox(height: 8),
+          Builder(
+            builder: (context) {
+              final addOn = entry.gear.addOns.first;
+              final included = entry.addOnIds.contains(addOn.id);
+              final rateText = _billingUnit == null
+                  ? 'Select Hourly/Daily'
+                  : (addOn.rateFor(_billingUnit!) <= 0
+                      ? 'Included (Free)'
+                      : '+${formatPhp(addOn.rateFor(_billingUnit!))}/${_billingUnit == 'daily' ? 'day' : 'hr'}');
+              return Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => ref
+                          .read(rentalCartProvider.notifier)
+                          .setAddOnSelected(entry.gear.id, addOn.id, true),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: included ? kLightGreen : kChalkWhite,
+                        foregroundColor: included ? kPineGreen : kTrailCharcoal,
+                        side: BorderSide(
+                          color: included ? kPineGreen : kStoneBorder,
+                          width: included ? 1.8 : 1,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                      ),
+                      icon: const Icon(Icons.shield_outlined, size: 18),
+                      label: Text(
+                        'Yes ($rateText)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-            ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => ref
+                          .read(rentalCartProvider.notifier)
+                          .setAddOnSelected(entry.gear.id, addOn.id, false),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: !included ? kLightGreen : kChalkWhite,
+                        foregroundColor: !included ? kPineGreen : kTrailCharcoal,
+                        side: BorderSide(
+                          color: !included ? kPineGreen : kStoneBorder,
+                          width: !included ? 1.8 : 1,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      label: const Text(
+                        'No thanks',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ],
       ],
     ),

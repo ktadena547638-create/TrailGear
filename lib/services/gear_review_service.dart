@@ -102,16 +102,26 @@ class GearReviewService {
         ratingTotal += rating;
       }
 
+      final reviewerName =
+          (bookingData['renterName'] as String?)?.trim().isNotEmpty == true
+          ? (bookingData['renterName'] as String).trim()
+          : (user.displayName?.trim().isNotEmpty == true
+                ? user.displayName!.trim()
+                : 'TrailGear renter');
+      final safeRatingTotal = ratingTotal < 0 ? 0.0 : ratingTotal;
+      final ratingAvg = reviewCount > 0 ? safeRatingTotal / reviewCount : 0.0;
+
       transaction.set(reviewRef, {
         'bookingId': bookingId,
         'gearId': gearId,
         'renterUid': user.uid,
-        'renterName':
-            bookingData['renterName'] as String? ??
-            user.displayName ??
-            'TrailGear renter',
+        'renterId': user.uid,
+        'userId': user.uid,
+        'renterName': reviewerName,
+        'reviewerName': reviewerName,
         'rating': rating,
         'text': trimmedText,
+        'comment': trimmedText,
         'updatedAt': FieldValue.serverTimestamp(),
         if (!existingReviewSnap.exists)
           'createdAt': FieldValue.serverTimestamp(),
@@ -119,7 +129,15 @@ class GearReviewService {
 
       transaction.update(gearRef, {
         'reviewCount': reviewCount,
-        'ratingTotal': ratingTotal < 0 ? 0 : ratingTotal,
+        'ratingTotal': safeRatingTotal,
+        'ratingAvg': ratingAvg,
+        'rating': ratingAvg,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      transaction.update(bookingRef, {
+        'reviewed': true,
+        'rating': rating,
         'updatedAt': FieldValue.serverTimestamp(),
       });
     });

@@ -20,6 +20,11 @@ class VendorDashboardScreen extends StatelessWidget {
           onPressed: () => context.push('/vendor/manage'),
           icon: const Icon(Icons.inventory_2_outlined),
         ),
+        IconButton(
+          tooltip: 'Profile',
+          onPressed: () => context.push('/profile'),
+          icon: const Icon(Icons.person_outline),
+        ),
       ],
     ),
     body: ListView(

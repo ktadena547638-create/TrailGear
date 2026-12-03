@@ -1,11 +1,27 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_map/flutter_map.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../../config/env.dart';
 import '../../models/hub.dart';
 import '../../theme/app_colors.dart';
 import '../offline_hub_map.dart';
+
+class _AddressSuggestion {
+  const _AddressSuggestion({
+    required this.displayName,
+    required this.lat,
+    required this.lon,
+  });
+
+  final String displayName;
+  final double lat;
+  final double lon;
+}
 
 class HubEditorDialog extends StatefulWidget {
   const HubEditorDialog({this.hub, super.key});
@@ -27,11 +43,17 @@ class _HubEditorDialogState extends State<HubEditorDialog> {
   late final TextEditingController _lngController;
   late String _status;
   late LatLng _pin;
+  late final MapController _mapController;
+  Timer? _searchDebounce;
+  bool _searching = false;
+  String? _searchError;
+  List<_AddressSuggestion> _suggestions = const [];
 
   @override
   void initState() {
     super.initState();
     final hub = widget.hub;
+    _mapController = MapController();
     _name = TextEditingController(text: hub?.name ?? '');
     _address = TextEditingController(text: hub?.address ?? '');
     _operatingHours = TextEditingController(
@@ -51,6 +73,8 @@ class _HubEditorDialogState extends State<HubEditorDialog> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _mapController.dispose();
     _name.dispose();
     _address.dispose();
     _operatingHours.dispose();
@@ -59,12 +83,20 @@ class _HubEditorDialogState extends State<HubEditorDialog> {
     super.dispose();
   }
 
-  void _setPin(LatLng point) {
+  void _setPin(LatLng point, {bool moveMap = false, double zoom = 15.0}) {
     setState(() {
       _pin = point;
       _latController.text = point.latitude.toStringAsFixed(6);
       _lngController.text = point.longitude.toStringAsFixed(6);
     });
+    if (moveMap && !Env.isLocalMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _mapController.move(point, zoom);
+        } catch (_) {}
+      });
+    }
   }
 
   void _syncPinFromText() {
@@ -72,7 +104,92 @@ class _HubEditorDialogState extends State<HubEditorDialog> {
     final lng = double.tryParse(_lngController.text.trim());
     if (lat != null && lng != null) {
       setState(() => _pin = LatLng(lat, lng));
+      if (!Env.isLocalMode) {
+        try {
+          _mapController.move(_pin, 14.0);
+        } catch (_) {}
+      }
     }
+  }
+
+  void _onAddressChanged(String value) {
+    _searchDebounce?.cancel();
+    final query = value.trim();
+    if (query.length < 3) {
+      if (_suggestions.isNotEmpty || _searchError != null) {
+        setState(() {
+          _suggestions = const [];
+          _searchError = null;
+        });
+      }
+      return;
+    }
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 550),
+      () => _searchAddress(query),
+    );
+  }
+
+  Future<void> _searchAddress([String? overrideQuery]) async {
+    final query = (overrideQuery ?? _address.text).trim();
+    if (query.isEmpty) return;
+    _searchDebounce?.cancel();
+    setState(() {
+      _searching = true;
+      _searchError = null;
+    });
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
+        'q': query,
+        'format': 'json',
+        'limit': '5',
+      });
+      final response = await http
+          .get(uri, headers: const {'User-Agent': 'TrailGearApp/1.0'})
+          .timeout(const Duration(seconds: 8));
+      if (!mounted) return;
+      if (response.statusCode != 200) {
+        setState(() {
+          _searching = false;
+          _searchError = 'Address lookup failed (${response.statusCode}).';
+        });
+        return;
+      }
+      final decoded = jsonDecode(response.body) as List<dynamic>;
+      final results = <_AddressSuggestion>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final display = item['display_name'] as String? ?? '';
+        final lat = double.tryParse('${item['lat']}');
+        final lon = double.tryParse('${item['lon']}');
+        if (display.isNotEmpty && lat != null && lon != null) {
+          results.add(
+            _AddressSuggestion(displayName: display, lat: lat, lon: lon),
+          );
+        }
+      }
+      setState(() {
+        _searching = false;
+        _suggestions = results;
+        _searchError = results.isEmpty ? 'No matching addresses found.' : null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _searching = false;
+        _searchError = 'Could not reach address search service.';
+      });
+    }
+  }
+
+  void _selectSuggestion(_AddressSuggestion suggestion) {
+    _searchDebounce?.cancel();
+    setState(() {
+      _address.text = suggestion.displayName;
+      _suggestions = const [];
+      _searchError = null;
+    });
+    _setPin(LatLng(suggestion.lat, suggestion.lon), moveMap: true, zoom: 15.5);
   }
 
   void _save() {
@@ -114,8 +231,68 @@ class _HubEditorDialogState extends State<HubEditorDialog> {
               const SizedBox(height: 10),
               TextFormField(
                 controller: _address,
-                decoration: const InputDecoration(labelText: 'Address'),
+                onChanged: _onAddressChanged,
+                onFieldSubmitted: (_) => _searchAddress(),
+                decoration: InputDecoration(
+                  labelText: 'Address',
+                  hintText: 'Search address or landmark...',
+                  suffixIcon: _searching
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        )
+                      : IconButton(
+                          tooltip: 'Search address',
+                          onPressed: _searchAddress,
+                          icon: const Icon(Icons.search),
+                        ),
+                ),
               ),
+              if (_searchError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    _searchError!,
+                    style: const TextStyle(color: kSlateMoss, fontSize: 12),
+                  ),
+                ),
+              if (_suggestions.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(top: 6),
+                  constraints: const BoxConstraints(maxHeight: 160),
+                  decoration: BoxDecoration(
+                    color: kChalkWhite,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: kStoneBorder),
+                  ),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: _suggestions.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, color: kStoneBorder),
+                    itemBuilder: (context, index) {
+                      final item = _suggestions[index];
+                      return ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.location_on_outlined,
+                          size: 18,
+                          color: kPineGreen,
+                        ),
+                        title: Text(
+                          item.displayName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        onTap: () => _selectSuggestion(item),
+                      );
+                    },
+                  ),
+                ),
               const SizedBox(height: 10),
               TextFormField(
                 controller: _operatingHours,
@@ -225,6 +402,7 @@ class _HubEditorDialogState extends State<HubEditorDialog> {
       child: SizedBox(
         height: 190,
         child: FlutterMap(
+          mapController: _mapController,
           options: MapOptions(
             initialCenter: _pin,
             initialZoom: 12.0,

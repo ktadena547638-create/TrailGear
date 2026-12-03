@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../models/gear_item.dart';
 import '../../models/gear_add_on.dart';
 import '../../providers/hubs_provider.dart';
+import '../../providers/user_profile_provider.dart';
 import '../../services/gear_photo_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/currency.dart';
@@ -25,12 +26,18 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _name;
   late final TextEditingController _description;
-  late final TextEditingController _specifications;
+  late final TextEditingController _sizeNote;
   late final TextEditingController _hourlyRate;
   late final TextEditingController _dailyRate;
   late final TextEditingController _stock;
+  late final TextEditingController _safetyHourlyRate;
+  late final TextEditingController _safetyDailyRate;
   String _category = '';
-  String _catalogSection = 'Trail';
+  String _bikeRiderFit = 'Adults';
+  bool _bikePracticeTires = false;
+  String _gearSize = 'Medium';
+  bool _safetyGearEnabled = false;
+  String _safetyAddonId = 'safety-gear-pack';
   String _condition = 'good';
   String _photoUrl = '';
   String _conditionNotes = '';
@@ -41,29 +48,113 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
   bool _photoBusy = false;
   String? _photoError;
   String? _hubId;
-  final List<_GearAddOnDraft> _addOnDrafts = [];
+  String? _vendorUid;
+  String _vendorName = '';
 
   static const _categories = [
     'Mountain Bikes',
     'Road Bikes',
+    'Bikes',
+    'Hiking Packs',
+    'Backpacks',
+    'Camping Tents',
+    'Sleeping Bags',
+    'Apparel',
+    'Footwear',
     'Roller Skates',
     'Skateboards',
-    'Hiking Packs',
-    'Camping Tents',
     'Climbing Gear',
     'Water Sports',
+    'Accessories',
+    'Lighting & Navigation',
+    'Cooking & Tools',
     'Other',
   ];
-  static const _sections = ['Trail', 'Camp', 'Water', 'Climb', 'Other'];
+  static bool _isBikeCategory(String category) =>
+      category.toLowerCase().contains('bike');
+
+  static bool _supportsSafetyGear(String category) {
+    final c = category.toLowerCase();
+    return c.contains('bike') || c.contains('skate');
+  }
+
+  static String _deriveCatalogSection(String category) {
+    final c = category.toLowerCase();
+    if (c.contains('tent') || c.contains('sleeping') || c.contains('cook')) {
+      return 'Camp';
+    }
+    if (c.contains('water')) return 'Water';
+    if (c.contains('climb')) return 'Climb';
+    if (c.contains('bike') || c.contains('skate') || c.contains('pack')) {
+      return 'Trail';
+    }
+    return 'All';
+  }
+
+  static bool _isSizedCategory(String category) {
+    final c = category.toLowerCase();
+    if (_isBikeCategory(c)) return false;
+    return c.contains('pack') ||
+        c.contains('bag') ||
+        c.contains('tent') ||
+        c.contains('apparel') ||
+        c.contains('cloth') ||
+        c.contains('jacket') ||
+        c.contains('footwear') ||
+        c.contains('shoe') ||
+        c.contains('skate');
+  }
+
+  void _seedSpecificationsFromExisting(String category, String rawSpec) {
+    final spec = rawSpec.trim();
+    if (_isBikeCategory(category)) {
+      final lower = spec.toLowerCase();
+      _bikeRiderFit = lower.contains('kid') ? 'Kids' : 'Adults';
+      _bikePracticeTires =
+          lower.contains('with practice tires') ||
+          lower.contains('learning') ||
+          (lower.contains('practice') && !lower.contains('without') && !lower.contains('no practice'));
+    } else if (_isSizedCategory(category)) {
+      final parts = spec.split('•').map((e) => e.trim()).toList();
+      final first = parts.isNotEmpty ? parts.first.toLowerCase() : '';
+      if (first.startsWith('small')) {
+        _gearSize = 'Small';
+      } else if (first.startsWith('large') || first.startsWith('big')) {
+        _gearSize = 'Large';
+      } else {
+        _gearSize = 'Medium';
+      }
+      _sizeNote.text = parts.length > 1 ? parts.sublist(1).join(' • ') : '';
+    } else {
+      _sizeNote.text = '';
+    }
+  }
+
+  String _buildSpecificationsString() {
+    if (_isBikeCategory(_category)) {
+      final tires = _bikePracticeTires
+          ? 'Learning (With Practice Tires)'
+          : 'Experienced (No Practice Tires)';
+      return '$_bikeRiderFit • $tires';
+    }
+    if (_isSizedCategory(_category)) {
+      final note = _sizeNote.text.trim();
+      return note.isEmpty ? _gearSize : '$_gearSize • $note';
+    }
+    return '';
+  }
 
   @override
   void initState() {
     super.initState();
     final gear = widget.gear;
+    final profile = ref.read(userProfileProvider).asData?.value ?? const {};
+    final currentUser = FirebaseAuth.instance.currentUser;
     _name = TextEditingController(text: gear?.name ?? '');
     _category = gear?.category ?? _categories.first;
     _description = TextEditingController(text: gear?.description ?? '');
-    _specifications = TextEditingController(text: gear?.specifications ?? '');
+    _sizeNote = TextEditingController();
+    _seedSpecificationsFromExisting(_category, gear?.specifications ?? '');
     _hourlyRate = TextEditingController(
       text: gear == null ? '' : formatNumberInput(gear.hourlyRate),
     );
@@ -73,30 +164,50 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
     _stock = TextEditingController(
       text: formatNumberInput(gear?.stockCount ?? 1),
     );
+    final existingSafety =
+        gear?.addOns.isNotEmpty == true ? gear!.addOns.first : null;
+    _safetyGearEnabled =
+        existingSafety != null && _supportsSafetyGear(_category);
+    if (existingSafety != null) {
+      _safetyAddonId = existingSafety.id;
+    }
+    _safetyHourlyRate = TextEditingController(
+      text: existingSafety != null
+          ? formatNumberInput(existingSafety.hourlyRate)
+          : '0',
+    );
+    _safetyDailyRate = TextEditingController(
+      text: existingSafety != null
+          ? formatNumberInput(existingSafety.dailyRate)
+          : '0',
+    );
     _photoUrl = gear?.photoUrl ?? '';
-    _catalogSection = gear?.catalogSection ?? 'Trail';
     _condition = gear?.condition ?? 'good';
     _conditionNotes = gear?.conditionNotes ?? '';
     _underRepair = gear?.underRepair ?? false;
     _paused = gear?.paused ?? false;
     _rentable = gear?.rentable ?? true;
-    _hubId = gear?.hubId;
-    for (final addOn in gear?.addOns ?? const <GearAddOn>[]) {
-      _addOnDrafts.add(_GearAddOnDraft.fromAddOn(addOn));
-    }
+    _hubId = gear?.hubId ?? profile['assignedHubId'] as String?;
+    _vendorUid = gear?.vendorUid.isNotEmpty == true
+        ? gear!.vendorUid
+        : currentUser?.uid;
+    _vendorName = gear?.vendorName.isNotEmpty == true
+        ? gear!.vendorName
+        : (profile['displayName'] as String? ??
+            currentUser?.displayName ??
+            '');
   }
 
   @override
   void dispose() {
     _name.dispose();
     _description.dispose();
-    _specifications.dispose();
+    _sizeNote.dispose();
     _hourlyRate.dispose();
     _dailyRate.dispose();
     _stock.dispose();
-    for (final draft in _addOnDrafts) {
-      draft.dispose();
-    }
+    _safetyHourlyRate.dispose();
+    _safetyDailyRate.dispose();
     super.dispose();
   }
 
@@ -117,25 +228,6 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
     if (number == null) return 'Enter a valid number';
     if (number < 0) return 'Cannot be negative';
     return null;
-  }
-
-  void _addAddOn() {
-    if (_addOnDrafts.length >= 10) return;
-    setState(() {
-      _addOnDrafts.add(
-        _GearAddOnDraft(
-          id: 'addon-${DateTime.now().microsecondsSinceEpoch}',
-          name: TextEditingController(),
-          hourlyRate: TextEditingController(text: '0'),
-          dailyRate: TextEditingController(text: '0'),
-        ),
-      );
-    });
-  }
-
-  void _removeAddOn(_GearAddOnDraft draft) {
-    setState(() => _addOnDrafts.remove(draft));
-    draft.dispose();
   }
 
   void _save(String hubName) {
@@ -159,39 +251,36 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
       return;
     }
     final addOns = <GearAddOn>[];
-    for (final draft in _addOnDrafts) {
-      final hourlyRate = parseNumberInput(draft.hourlyRate.text);
-      final dailyRate = parseNumberInput(draft.dailyRate.text);
-      if (hourlyRate == null || dailyRate == null) {
-        setState(() => _photoError = 'Enter valid rates for every add-on.');
-        return;
-      }
+    if (_supportsSafetyGear(_category) && _safetyGearEnabled) {
+      final hourlyRate = parseNumberInput(_safetyHourlyRate.text) ?? 0;
+      final dailyRate = parseNumberInput(_safetyDailyRate.text) ?? 0;
       addOns.add(
         GearAddOn(
-          id: draft.id,
-          name: draft.name.text.trim(),
+          id: _safetyAddonId,
+          name: 'Safety Gear Pack (Helmet & Pads)',
           hourlyRate: hourlyRate,
           dailyRate: dailyRate,
         ),
       );
     }
+    final effectiveVendorUid =
+        (_vendorUid != null && _vendorUid!.isNotEmpty) ? _vendorUid! : uid;
     Navigator.of(context).pop(
       GearItem(
         id: widget.gear?.id ?? '',
         name: _name.text.trim(),
         category: _category,
         description: _description.text.trim(),
-        size: _specifications.text.trim(),
+        size: _buildSpecificationsString(),
         hourlyRate: parseNumberInput(_hourlyRate.text)!,
         dailyRate: parseNumberInput(_dailyRate.text)!,
         stockCount: parseNumberInput(_stock.text)!.toInt(),
         hubId: _hubId!,
         hubName: hubName,
-        vendorUid: widget.gear?.vendorUid.isNotEmpty == true
-            ? widget.gear!.vendorUid
-            : uid,
+        vendorUid: effectiveVendorUid,
+        vendorName: _vendorName,
         photoUrl: _photoUrl.isEmpty ? null : _photoUrl,
-        catalogSection: _catalogSection,
+        catalogSection: _deriveCatalogSection(_category),
         condition: _condition,
         conditionNotes: _conditionNotes.trim(),
         underRepair: _underRepair,
@@ -262,23 +351,161 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
     }
   }
 
-  String _specificationHint() => switch (_category.toLowerCase()) {
-    final value when value.contains('bike') =>
-      'Examples: frame size (S/M/L), wheel size, or rider height range',
-    final value when value.contains('skateboard') =>
-      'Examples: deck width × length, truck width, or wheel size',
-    final value when value.contains('skate') =>
-      'Examples: shoe size, adjustable size range, or wheel setup',
-    final value when value.contains('pack') =>
-      'Examples: capacity in liters, torso fit, or carry features',
-    final value when value.contains('tent') =>
-      'Examples: number of people, packed size, or setup style',
-    final value when value.contains('climb') =>
-      'Examples: size, length, weight, or included components',
-    final value when value.contains('water') =>
-      'Examples: size, capacity, length, or included equipment',
-    _ => 'Examples: dimensions, fit, capacity, weight, or included components',
-  };
+  Widget _buildCategorySpecifications() {
+    if (_isBikeCategory(_category)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Rider Fit / Size',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              color: kTrailCharcoal,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'Adults', label: Text('Adults')),
+              ButtonSegment(value: 'Kids', label: Text('Kids')),
+            ],
+            selected: {_bikeRiderFit},
+            onSelectionChanged: (selection) =>
+                setState(() => _bikeRiderFit = selection.first),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Skill Level & Practice Tires',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              color: kTrailCharcoal,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _bikeModeTile(
+            selected: !_bikePracticeTires,
+            icon: Icons.directions_bike_rounded,
+            title: 'Experienced',
+            subtitle: 'No Practice Tires',
+            onTap: () => setState(() => _bikePracticeTires = false),
+          ),
+          const SizedBox(height: 10),
+          _bikeModeTile(
+            selected: _bikePracticeTires,
+            icon: Icons.shield_outlined,
+            title: 'Still Learning',
+            subtitle: 'With Practice Tires',
+            onTap: () => setState(() => _bikePracticeTires = true),
+          ),
+          const SizedBox(height: 8),
+        ],
+      );
+    }
+
+    if (_isSizedCategory(_category)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Size',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              color: kTrailCharcoal,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: ['Small', 'Medium', 'Large'].map((sizeLabel) {
+              return ChoiceChip(
+                label: Text(sizeLabel),
+                selected: _gearSize == sizeLabel,
+                onSelected: (selected) {
+                  if (selected) setState(() => _gearSize = sizeLabel);
+                },
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          _textField(
+            _sizeNote,
+            'Capacity / dimensions note (optional)',
+            required: false,
+          ),
+        ],
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
+  Widget _bikeModeTile({
+    required bool selected,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: selected ? kLightGreen : kChalkWhite,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? kPineGreen : kStoneBorder,
+            width: selected ? 1.8 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 24,
+              color: selected ? kPineGreen : kSlateMoss,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    softWrap: true,
+                    maxLines: 2,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: selected ? kPineGreen : kTrailCharcoal,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    softWrap: true,
+                    maxLines: 2,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: kSlateMoss,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.check_circle, size: 18, color: kPineGreen),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _section(String title, List<Widget> children) => Card(
     color: kPureWhite,
@@ -339,14 +566,7 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
                 ),
                 const SizedBox(height: 10),
                 _textField(_description, 'Description', required: false),
-                _textField(_specifications, 'Size / Specifications'),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    _specificationHint(),
-                    style: const TextStyle(color: kSlateMoss, fontSize: 12),
-                  ),
-                ),
+                _buildCategorySpecifications(),
               ]),
               _section('Rates and live stock', [
                 _textField(_hourlyRate, 'Hourly rate (PHP)', numeric: true),
@@ -357,72 +577,48 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
                   style: const TextStyle(color: kSlateMoss, fontSize: 12),
                 ),
               ]),
-              _section('Optional add-ons', [
-                for (final draft in _addOnDrafts)
-                  Card(
-                    color: kChalkWhite,
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _textField(draft.name, 'Add-on name'),
-                              ),
-                              IconButton(
-                                tooltip: 'Remove add-on',
-                                onPressed: () => _removeAddOn(draft),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            ],
-                          ),
-                          _textField(
-                            draft.hourlyRate,
-                            'Hourly add-on rate (PHP)',
-                            numeric: true,
-                            allowZero: true,
-                          ),
-                          _textField(
-                            draft.dailyRate,
-                            'Daily add-on rate (PHP)',
-                            numeric: true,
-                            allowZero: true,
-                          ),
-                        ],
-                      ),
+              if (_supportsSafetyGear(_category))
+                _section('Safety gear add-on', [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _safetyGearEnabled,
+                    onChanged: (value) =>
+                        setState(() => _safetyGearEnabled = value),
+                    title: const Text(
+                      'Safety Gear Pack (Helmet & Pads)',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Optional protective gear renters can add at checkout',
                     ),
                   ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: _addOnDrafts.length >= 10 ? null : _addAddOn,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add optional extra'),
-                  ),
-                ),
-              ]),
-              _section('Catalog and maintenance', [
-                DropdownButtonFormField<String>(
-                  initialValue: _sections.contains(_catalogSection)
-                      ? _catalogSection
-                      : 'Other',
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Catalog section',
-                    helperText:
-                        'Where this listing appears in the customer catalog',
-                  ),
-                  items: _sections
-                      .map(
-                        (value) =>
-                            DropdownMenuItem(value: value, child: Text(value)),
-                      )
-                      .toList(),
-                  onChanged: (value) {
-                    if (value != null) setState(() => _catalogSection = value);
-                  },
-                ),
+                  if (_safetyGearEnabled) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _textField(
+                            _safetyHourlyRate,
+                            'Hourly add-on (PHP)',
+                            numeric: true,
+                            allowZero: true,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _textField(
+                            _safetyDailyRate,
+                            'Daily add-on (PHP)',
+                            numeric: true,
+                            allowZero: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ]),
+              _section('Condition & availability', [
+                const SizedBox(height: 4),
                 DropdownButtonFormField<String>(
                   initialValue:
                       const {
@@ -461,7 +657,7 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
                     }
                   },
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 TextFormField(
                   initialValue: _conditionNotes,
                   maxLines: 2,
@@ -529,18 +725,36 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
                         onPressed: _photoBusy
                             ? null
                             : () => _pickPhoto(ImageSource.camera),
-                        icon: const Icon(Icons.camera_alt),
-                        label: const Text('Use camera'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.camera_alt, size: 18),
+                        label: const Text('Camera', maxLines: 1),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: _photoBusy
                             ? null
                             : () => _pickPhoto(ImageSource.gallery),
-                        icon: const Icon(Icons.photo_library_outlined),
-                        label: const Text('Choose photo'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('Gallery', maxLines: 1),
                       ),
                     ),
                   ],
@@ -669,34 +883,5 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
         },
       ),
     );
-  }
-}
-
-class _GearAddOnDraft {
-  const _GearAddOnDraft({
-    required this.id,
-    required this.name,
-    required this.hourlyRate,
-    required this.dailyRate,
-  });
-
-  factory _GearAddOnDraft.fromAddOn(GearAddOn addOn) => _GearAddOnDraft(
-    id: addOn.id,
-    name: TextEditingController(text: addOn.name),
-    hourlyRate: TextEditingController(
-      text: formatNumberInput(addOn.hourlyRate),
-    ),
-    dailyRate: TextEditingController(text: formatNumberInput(addOn.dailyRate)),
-  );
-
-  final String id;
-  final TextEditingController name;
-  final TextEditingController hourlyRate;
-  final TextEditingController dailyRate;
-
-  void dispose() {
-    name.dispose();
-    hourlyRate.dispose();
-    dailyRate.dispose();
   }
 }

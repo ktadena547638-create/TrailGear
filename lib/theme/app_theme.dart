@@ -17,6 +17,14 @@ ThemeData buildAppTheme() {
       foregroundColor: kPureWhite,
       elevation: 0,
     ),
+    cardTheme: CardThemeData(
+      color: kPureWhite,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: kStoneBorder),
+      ),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: kPureWhite,

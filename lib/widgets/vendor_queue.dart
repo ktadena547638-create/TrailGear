@@ -1,9 +1,7 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/booking.dart';
-import '../providers/user_profile_provider.dart';
 import '../providers/vendor_bookings_provider.dart';
 import '../utils/error_mapper.dart';
 import 'vendor_queue_card.dart';
@@ -26,16 +24,12 @@ class VendorQueue extends ConsumerWidget {
         child: Text('Could not load bookings: ${ErrorMapper.message(error)}'),
       ),
       data: (items) {
-        final uid = FirebaseAuth.instance.currentUser?.uid;
-        final isAdmin =
-            ref.watch(userProfileProvider).asData?.value['role'] == 'admin';
         final queue =
             items
                 .where(
                   (booking) =>
-                      (isAdmin || booking.vendorUid == uid) &&
-                      (booking.status == BookingStatus.paid ||
-                          booking.status == BookingStatus.active),
+                      booking.status == BookingStatus.paid ||
+                      booking.status == BookingStatus.active,
                 )
                 .toList()
               ..sort(

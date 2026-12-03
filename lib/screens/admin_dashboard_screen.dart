@@ -6,13 +6,17 @@ import 'package:go_router/go_router.dart';
 import '../models/hub.dart';
 import '../providers/admin_service_provider.dart';
 import '../providers/auth_service_provider.dart';
+import '../providers/gear_provider.dart';
 import '../providers/hub_service_provider.dart';
 import '../providers/hubs_provider.dart';
+import '../providers/vendor_bookings_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/error_mapper.dart';
+import '../utils/fleet_metrics.dart';
 import '../widgets/dialogs/hub_editor_dialog.dart';
 import '../widgets/profile_avatar.dart';
 import '../widgets/topo_header.dart';
+import '../widgets/vendor_metric_card.dart';
 
 class AdminDashboardScreen extends ConsumerStatefulWidget {
   const AdminDashboardScreen({super.key});
@@ -26,6 +30,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   int _periodDays = 30;
   late Future<Map<String, dynamic>> _dashboard;
   String _userSearch = '';
+  String _roleFilter = 'all';
 
   @override
   void initState() {
@@ -60,6 +65,11 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         appBar: AppBar(
           title: const Text('Admin'),
           actions: [
+            IconButton(
+              tooltip: 'Manage gear',
+              onPressed: () => context.push('/vendor/manage'),
+              icon: const Icon(Icons.inventory_2_outlined),
+            ),
             TextButton.icon(
               onPressed: () => context.go('/vendor'),
               style: TextButton.styleFrom(
@@ -69,7 +79,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.storefront_outlined, size: 18),
-              label: const Text('Vendor View', style: TextStyle(fontSize: 12)),
+              label: const Text('Vendor', style: TextStyle(fontSize: 12)),
             ),
             TextButton.icon(
               onPressed: () => context.go('/renter'),
@@ -80,7 +90,12 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               icon: const Icon(Icons.explore_outlined, size: 18),
-              label: const Text('Renter View', style: TextStyle(fontSize: 12)),
+              label: const Text('Renter', style: TextStyle(fontSize: 12)),
+            ),
+            IconButton(
+              tooltip: 'Profile',
+              onPressed: () => context.push('/profile'),
+              icon: const Icon(Icons.person_outline),
             ),
             IconButton(
               tooltip: 'Sign out',
@@ -89,6 +104,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             ),
           ],
           bottom: const TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: kPureWhite,
             unselectedLabelColor: Color(0xCCFFFFFF),
             indicatorColor: kSafetyOrange,
@@ -166,6 +183,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
+                    _buildLiveFleetBreakdown(),
+                    const SizedBox(height: 12),
                     _metric(
                       'Completed rentals',
                       '${data['completedRentals'] ?? 0}',
@@ -186,7 +205,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     ),
                     _usageList(
                       data['leastUsed'],
-                      empty: 'No completed rentals to compare in this period.',
+                      empty: 'No additional items to compare',
                     ),
                     const SizedBox(height: 20),
                     const Text(
@@ -227,9 +246,10 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
           child: TextField(
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
-              hintText: 'Search users by name or email',
+              hintText: 'Search by name, @username, email, or 6-digit ID',
             ),
-            onChanged: (value) => setState(() => _userSearch = value.trim().toLowerCase()),
+            onChanged: (value) =>
+                setState(() => _userSearch = value.trim().toLowerCase()),
           ),
         ),
         Expanded(
@@ -249,31 +269,104 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               if (!snapshot.hasData) {
                 return const Center(child: CircularProgressIndicator());
               }
-              final allUsers = snapshot.data!;
+              final allUsers = snapshot.data!
+                  .where((u) => u['isDeleted'] != true)
+                  .toList();
+              ref.read(adminServiceProvider).backfillMissingPublicIds(allUsers);
+              final roleCounts = <String, int>{
+                'all': allUsers.length,
+                'admin': 0,
+                'vendor': 0,
+                'staff': 0,
+                'renter': 0,
+              };
+              for (final u in allUsers) {
+                final r = (u['role'] as String? ?? 'renter').toLowerCase();
+                if (roleCounts.containsKey(r)) {
+                  roleCounts[r] = roleCounts[r]! + 1;
+                }
+              }
+              final query = _userSearch.replaceFirst(RegExp(r'^[#@]+'), '');
               final filtered = allUsers.where((u) {
+                final role = (u['role'] as String? ?? 'renter').toLowerCase();
+                if (_roleFilter != 'all' && role != _roleFilter) {
+                  return false;
+                }
                 if (_userSearch.isEmpty) return true;
                 final name = (u['displayName'] as String? ?? '').toLowerCase();
+                final username = (u['username'] as String? ?? '').toLowerCase();
                 final email = (u['email'] as String? ?? '').toLowerCase();
-                return name.contains(_userSearch) || email.contains(_userSearch);
+                final publicId = (u['publicId'] as String? ?? '').toLowerCase();
+                return name.contains(_userSearch) ||
+                    username.contains(query) ||
+                    email.contains(_userSearch) ||
+                    publicId.contains(query) ||
+                    role.contains(_userSearch);
               }).toList()
                 ..sort((a, b) => (a['displayName'] as String? ?? '')
                     .toLowerCase()
                     .compareTo((b['displayName'] as String? ?? '').toLowerCase()));
 
-              if (filtered.isEmpty) {
-                return const Center(
-                  child: Text('No users match your search.'),
-                );
-              }
+              const filterTabs = [
+                ('all', 'All'),
+                ('admin', 'Admin'),
+                ('vendor', 'Vendors'),
+                ('staff', 'Staff'),
+                ('renter', 'Renters'),
+              ];
 
-              return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                itemCount: filtered.length,
-                itemBuilder: (context, index) {
+              return Column(
+                children: [
+                  SizedBox(
+                    height: 44,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      itemCount: filterTabs.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, index) {
+                        final (value, label) = filterTabs[index];
+                        final selected = _roleFilter == value;
+                        final count = roleCounts[value] ?? 0;
+                        return ChoiceChip(
+                          label: Text('$label ($count)'),
+                          selected: selected,
+                          selectedColor: kPineGreen,
+                          backgroundColor: kPureWhite,
+                          labelStyle: TextStyle(
+                            color: selected ? kPureWhite : kTrailCharcoal,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                          side: BorderSide(
+                            color: selected ? kPineGreen : kStoneBorder,
+                          ),
+                          shape: const StadiumBorder(),
+                          showCheckmark: false,
+                          onSelected: (_) =>
+                              setState(() => _roleFilter = value),
+                        );
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text('No users match your filter.'),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            itemCount: filtered.length,
+                            itemBuilder: (context, index) {
                   final user = filtered[index];
                   final name = user['displayName'] as String? ?? 'TrailGear user';
+                  final username = user['username'] as String? ?? '';
                   final email = user['email'] as String? ?? '';
+                  final publicId = user['publicId'] as String? ?? '';
                   final role = user['role'] as String? ?? 'renter';
+                  final isBlacklisted =
+                      user['isBlacklisted'] == true ||
+                      user['status'] == 'blacklisted';
                   final assignedHubId = user['assignedHubId'] as String?;
                   final assignedHubName = assignedHubId != null
                       ? hubNames[assignedHubId] ?? assignedHubId
@@ -283,31 +376,126 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                   return Card(
                     color: kPureWhite,
                     margin: const EdgeInsets.only(bottom: 10),
-                    child: ListTile(
-                      leading: ProfileAvatar(
-                        name: name,
-                        photoUrl: photoUrl,
-                        radius: 20,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
                       ),
-                      title: Text(
-                        name,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text(
-                        [
-                          if (email.isNotEmpty) email,
-                          'Role: $role',
-                          if (role == 'vendor' && assignedHubName != null)
-                            'Hub: $assignedHubName',
-                        ].join(' · '),
-                      ),
-                      trailing: OutlinedButton(
-                        onPressed: () => _openRoleDialog(user, hubs),
-                        child: const Text('Manage'),
+                      child: Row(
+                        children: [
+                          ProfileAvatar(
+                            name: name,
+                            photoUrl: photoUrl,
+                            radius: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                    ),
+                                    if (publicId.isNotEmpty) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: kLightGreen,
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(color: kStoneBorder),
+                                        ),
+                                        child: Text(
+                                          '#$publicId',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: kPineGreen,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    if (isBlacklisted) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: kAlertRed.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: const Text(
+                                          'Blacklisted',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: kAlertRed,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  [
+                                    if (username.isNotEmpty) '@$username',
+                                    if (email.isNotEmpty) email,
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: kSlateMoss,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  [
+                                    'Role: $role',
+                                    if ((role == 'vendor' || role == 'staff') &&
+                                        assignedHubName != null)
+                                      'Hub: $assignedHubName',
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: kPineGreen,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () => _openManageUserSheet(user, hubs),
+                            child: const Text('Manage'),
+                          ),
+                        ],
                       ),
                     ),
                   );
                 },
+              ),
+                  ),
+                ],
               );
             },
           ),
@@ -316,111 +504,339 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     );
   }
 
-  Future<void> _openRoleDialog(
+  Future<void> _openManageUserSheet(
     Map<String, dynamic> user,
     List<Hub> hubs,
   ) async {
     final uid = user['uid'] as String? ?? '';
     final name = user['displayName'] as String? ?? 'User';
+    final username = user['username'] as String? ?? '';
+    final email = user['email'] as String? ?? '';
+    final publicId = user['publicId'] as String? ?? '';
+    final photoUrl = user['selfieUrl'] as String?;
+    final currentAdminUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final isSelf = uid == currentAdminUid;
+
     var selectedRole = user['role'] as String? ?? 'renter';
-    if (!const {'renter', 'vendor', 'admin'}.contains(selectedRole)) {
+    if (!const {'renter', 'staff', 'vendor', 'admin'}.contains(selectedRole)) {
       selectedRole = 'renter';
     }
     var selectedHubId = user['assignedHubId'] as String?;
     if (selectedHubId != null && !hubs.any((h) => h.id == selectedHubId)) {
       selectedHubId = null;
     }
+    var isBlacklisted =
+        user['isBlacklisted'] == true || user['status'] == 'blacklisted';
+    var busy = false;
 
-    final confirmed = await showDialog<bool>(
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text('Role for $name'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: selectedRole,
-                decoration: const InputDecoration(labelText: 'Account role'),
-                items: const [
-                  DropdownMenuItem(value: 'renter', child: Text('Renter')),
-                  DropdownMenuItem(value: 'vendor', child: Text('Vendor')),
-                  DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    setDialogState(() {
-                      selectedRole = value;
-                      if (value != 'vendor') selectedHubId = null;
-                    });
-                  }
-                },
-              ),
-              if (selectedRole == 'vendor') ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String?>(
-                  initialValue: selectedHubId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Assigned hub (optional)',
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          Future<void> saveRole() async {
+            if (busy) return;
+            setSheetState(() => busy = true);
+            try {
+              await ref.read(adminServiceProvider).updateUserRole(
+                targetUid: uid,
+                role: selectedRole,
+                currentAdminUid: currentAdminUid,
+                assignedHubId: selectedHubId,
+              );
+              if (sheetContext.mounted) Navigator.pop(sheetContext);
+              if (mounted) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(content: Text('Updated $name to $selectedRole.')),
+                );
+              }
+            } catch (error) {
+              setSheetState(() => busy = false);
+              if (mounted) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text(ErrorMapper.message(error)),
+                    backgroundColor: kAlertRed,
                   ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('No hub assigned'),
+                );
+              }
+            }
+          }
+
+          Future<void> toggleBlacklist(bool nextValue) async {
+            if (busy) return;
+            setSheetState(() => busy = true);
+            try {
+              await ref.read(adminServiceProvider).setUserBlacklisted(
+                targetUid: uid,
+                isBlacklisted: nextValue,
+                currentAdminUid: currentAdminUid,
+              );
+              setSheetState(() {
+                isBlacklisted = nextValue;
+                busy = false;
+              });
+              if (mounted) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      nextValue
+                          ? '$name has been blacklisted.'
+                          : '$name has been unblacklisted.',
                     ),
-                    ...hubs.map(
-                      (h) => DropdownMenuItem<String?>(
-                        value: h.id,
-                        child: Text(h.name),
+                  ),
+                );
+              }
+            } catch (error) {
+              setSheetState(() => busy = false);
+              if (mounted) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text(ErrorMapper.message(error)),
+                    backgroundColor: kAlertRed,
+                  ),
+                );
+              }
+            }
+          }
+
+          Future<void> removeAccount() async {
+            if (busy) return;
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Remove account?'),
+                content: Text(
+                  'This will delete $name\'s profile from TrailGear and block their access. This cannot be undone.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext, false),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kAlertRed),
+                    onPressed: () => Navigator.pop(dialogContext, true),
+                    child: const Text('Remove'),
+                  ),
+                ],
+              ),
+            );
+            if (confirmed != true) return;
+            setSheetState(() => busy = true);
+            try {
+              await ref.read(adminServiceProvider).removeUserAccount(
+                targetUid: uid,
+                currentAdminUid: currentAdminUid,
+              );
+              if (sheetContext.mounted) Navigator.pop(sheetContext);
+              if (mounted) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(content: Text('Removed account for $name.')),
+                );
+              }
+            } catch (error) {
+              setSheetState(() => busy = false);
+              if (mounted) {
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  SnackBar(
+                    content: Text(ErrorMapper.message(error)),
+                    backgroundColor: kAlertRed,
+                  ),
+                );
+              }
+            }
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                16,
+                20,
+                20 + MediaQuery.of(context).viewInsets.bottom,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: kStoneBorder,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        ProfileAvatar(
+                          name: name,
+                          photoUrl: photoUrl,
+                          radius: 24,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 17,
+                                      ),
+                                    ),
+                                  ),
+                                  if (publicId.isNotEmpty) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: kLightGreen,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        '#$publicId',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: kPineGreen,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              if (username.isNotEmpty || email.isNotEmpty)
+                                Text(
+                                  [
+                                    if (username.isNotEmpty) '@$username',
+                                    if (email.isNotEmpty) email,
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: kSlateMoss,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedRole,
+                      decoration: const InputDecoration(
+                        labelText: 'Account role',
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'renter', child: Text('Renter')),
+                        DropdownMenuItem(value: 'staff', child: Text('Staff')),
+                        DropdownMenuItem(value: 'vendor', child: Text('Vendor')),
+                        DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                      ],
+                      onChanged: busy
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                setSheetState(() {
+                                  selectedRole = value;
+                                  if (value != 'vendor' && value != 'staff') {
+                                    selectedHubId = null;
+                                  }
+                                });
+                              }
+                            },
+                    ),
+                    if (selectedRole == 'vendor' || selectedRole == 'staff') ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String?>(
+                        initialValue: selectedHubId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Assigned hub (optional)',
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('No hub assigned'),
+                          ),
+                          ...hubs.map(
+                            (h) => DropdownMenuItem<String?>(
+                              value: h.id,
+                              child: Text(h.name),
+                            ),
+                          ),
+                        ],
+                        onChanged: busy
+                            ? null
+                            : (value) =>
+                                setSheetState(() => selectedHubId = value),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: busy ? null : saveRole,
+                      child: const Text('Save role'),
+                    ),
+                    const Divider(height: 28),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Blacklist account',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        isBlacklisted
+                            ? 'Suspended — cannot sign in or access TrailGear'
+                            : 'Active — normal access allowed',
+                      ),
+                      activeThumbColor: kAlertRed,
+                      value: isBlacklisted,
+                      onChanged: (busy || isSelf) ? null : toggleBlacklist,
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: (busy || isSelf) ? null : removeAccount,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: kAlertRed,
+                        side: BorderSide(
+                          color: isSelf ? kStoneBorder : kAlertRed,
+                        ),
+                      ),
+                      icon: const Icon(Icons.person_remove_outlined),
+                      label: Text(
+                        isSelf
+                            ? 'Cannot remove own admin account'
+                            : 'Remove Account',
                       ),
                     ),
                   ],
-                  onChanged: (value) =>
-                      setDialogState(() => selectedHubId = value),
                 ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
+              ),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Save role'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
-
-    if (confirmed != true || !mounted) return;
-    final currentAdminUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    try {
-      await ref.read(adminServiceProvider).updateUserRole(
-        targetUid: uid,
-        role: selectedRole,
-        currentAdminUid: currentAdminUid,
-        assignedHubId: selectedHubId,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Updated $name to $selectedRole.')),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(ErrorMapper.message(error)),
-            backgroundColor: kAlertRed,
-          ),
-        );
-      }
-    }
   }
 
   Widget _buildHubsTab() {
@@ -711,6 +1127,51 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     }
   }
 
+  Widget _buildLiveFleetBreakdown() {
+    final gears = ref.watch(gearProvider).asData?.value ?? const [];
+    final bookings =
+        ref.watch(vendorBookingsProvider).asData?.value ?? const [];
+    final metrics = FleetMetrics.compute(gears: gears, bookings: bookings);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Live fleet & rental status',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            VendorMetricCard(
+              label: 'Ready to Rent',
+              value: '${metrics.readyToRent}',
+            ),
+            const SizedBox(width: 8),
+            VendorMetricCard(
+              label: 'For Pickup',
+              value: '${metrics.forPickup}',
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            VendorMetricCard(
+              label: 'In Use',
+              value: '${metrics.inUse}',
+            ),
+            const SizedBox(width: 8),
+            VendorMetricCard(
+              label: 'Inactive / In Repair',
+              value: '${metrics.inactiveOrInRepair}',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _metric(String label, String value) => Card(
     color: kPureWhite,
     child: ListTile(
@@ -737,10 +1198,25 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     return Column(
       children: entries.map((entry) {
         final item = Map<String, dynamic>.from(entry as Map);
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(item['name'] as String? ?? 'Gear'),
-          trailing: Text('${item['completedRentals'] ?? 0} rentals'),
+        final rawName = (item['name'] as String? ?? '').trim();
+        final title = rawName.isEmpty ? 'Unnamed Gear' : rawName;
+        return Card(
+          color: kPureWhite,
+          margin: const EdgeInsets.only(top: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: kStoneBorder),
+          ),
+          child: ListTile(
+            title: Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            trailing: Text(
+              '${item['completedRentals'] ?? 0} rentals',
+              style: const TextStyle(color: kSlateMoss),
+            ),
+          ),
         );
       }).toList(),
     );

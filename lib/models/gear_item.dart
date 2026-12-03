@@ -18,6 +18,7 @@ class GearItem extends Equatable {
     required this.hubId,
     required this.hubName,
     required this.vendorUid,
+    this.vendorName = '',
     this.photoUrl,
     this.catalogSection = 'Trail',
     this.condition = 'good',
@@ -44,6 +45,7 @@ class GearItem extends Equatable {
   final String hubId;
   final String hubName;
   final String vendorUid;
+  final String vendorName;
   final String? photoUrl;
   final String catalogSection;
   final String condition;
@@ -104,9 +106,11 @@ class GearItem extends Equatable {
               item.dailyRate >= 0,
         )
         .toList();
+    final rawTitle =
+        (data['name'] as String? ?? data['title'] as String? ?? '').trim();
     return GearItem(
       id: document.id,
-      name: data['name'] as String? ?? '',
+      name: rawTitle.isEmpty ? 'Unnamed Gear' : rawTitle,
       category: data['category'] as String? ?? 'Other',
       description: data['description'] as String? ?? '',
       size: data['size'] as String? ?? data['specifications'] as String? ?? '',
@@ -118,6 +122,7 @@ class GearItem extends Equatable {
       hubId: data['hubId'] as String? ?? '',
       hubName: data['hubName'] as String? ?? '',
       vendorUid: data['vendorUid'] as String? ?? '',
+      vendorName: data['vendorName'] as String? ?? '',
       photoUrl: data['photoUrl'] as String?,
       catalogSection: data['catalogSection'] as String? ?? 'Trail',
       condition: data['condition'] as String? ?? 'good',
@@ -145,6 +150,7 @@ class GearItem extends Equatable {
     'hubId': hubId,
     'hubName': hubName,
     'vendorUid': vendorUid,
+    'vendorName': vendorName.trim(),
     'photoUrl': photoUrl,
     'catalogSection': catalogSection,
     'condition': condition,
@@ -173,6 +179,7 @@ class GearItem extends Equatable {
     hubId,
     hubName,
     vendorUid,
+    vendorName,
     photoUrl,
     catalogSection,
     condition,
