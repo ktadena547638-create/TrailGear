@@ -16,6 +16,7 @@ import '../utils/date_format.dart';
 import '../utils/error_mapper.dart';
 import '../widgets/topo_header.dart';
 import '../widgets/gear_reviews_panel.dart';
+import '../widgets/gear_thumbnail.dart';
 import '../widgets/pickup_time_chip.dart';
 import '../widgets/billing_unit_selector.dart';
 
@@ -253,6 +254,12 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        GearThumbnail(
+                          photoUrl: gear.photoUrl,
+                          fallbackIcon: gear.icon,
+                          isDetailView: true,
+                        ),
+                        const SizedBox(height: 12),
                         Text(
                           gear.name,
                           style: const TextStyle(

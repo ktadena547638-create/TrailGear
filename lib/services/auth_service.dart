@@ -184,65 +184,75 @@ class AuthService {
     }
   }
 
-  Future<UserCredential> signInWithGoogle() async {
+  Future<UserCredential?> signInWithGoogle() async {
     if (Env.isLocalMode) {
       throw StateError('Google sign-in is disabled in the local demo.');
     }
+    try {
+      await _googleSignInClient.signOut();
+    } catch (_) {
+      // Ignore stale session sign-out errors before re-prompting.
+    }
     final account = await _googleSignInClient.signIn();
     if (account == null) {
-      throw StateError('Google sign-in was cancelled.');
+      return null;
     }
-    final tokens = await account.authentication;
-    if (tokens.idToken == null && tokens.accessToken == null) {
-      throw StateError(
-        'Google Sign-In did not return an auth token. Verify your SHA-1 fingerprint and OAuth client in Firebase Console.',
+    try {
+      final tokens = await account.authentication;
+      if (tokens.idToken == null && tokens.accessToken == null) {
+        throw StateError(
+          'Google Sign-In did not return an auth token. Verify your SHA-1 fingerprint and OAuth client in Firebase Console.',
+        );
+      }
+      final credential = GoogleAuthProvider.credential(
+        accessToken: tokens.accessToken,
+        idToken: tokens.idToken,
       );
+      final result = await _auth.signInWithCredential(credential);
+      _clearClaimsCache();
+      final user = result.user!;
+      final userRef = _firestore.collection('users').doc(user.uid);
+      final existing = await userRef.get();
+      final existingData = existing.data() ?? const <String, dynamic>{};
+      if (existing.exists && existingData['isDeleted'] == true) {
+        await signOut();
+        throw StateError('This account has been removed by an administrator.');
+      }
+      if (existing.exists &&
+          (existingData['isBlacklisted'] == true ||
+              existingData['status'] == 'blacklisted')) {
+        await signOut();
+        throw StateError('This account has been suspended by an administrator.');
+      }
+      final hasExistingRole =
+          existing.exists &&
+          (existingData['role'] as String?)?.isNotEmpty == true;
+      final initialRole = hasExistingRole
+          ? existingData['role'] as String
+          : await _resolveInitialRole();
+      final existingPublicId = existingData['publicId'] as String?;
+      final publicId = (existingPublicId == null || existingPublicId.isEmpty)
+          ? await _generateUniquePublicId()
+          : existingPublicId;
+      final hasSelfieField = existingData.containsKey('selfieUrl');
+      await userRef.set({
+        'uid': user.uid,
+        'email': user.email,
+        if ((existingData['displayName'] as String?)?.trim().isNotEmpty != true)
+          'displayName': user.displayName ?? account.displayName ?? 'TrailGear user',
+        if (!hasSelfieField && user.photoURL != null) 'selfieUrl': user.photoURL,
+        if (!hasExistingRole) 'role': initialRole,
+        if (existingPublicId == null || existingPublicId.isEmpty)
+          'publicId': publicId,
+        if (!existing.exists) 'status': 'active',
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      return result;
+    } catch (_) {
+      _clearClaimsCache();
+      rethrow;
     }
-    final credential = GoogleAuthProvider.credential(
-      accessToken: tokens.accessToken,
-      idToken: tokens.idToken,
-    );
-    final result = await _auth.signInWithCredential(credential);
-    _clearClaimsCache();
-    final user = result.user!;
-    final userRef = _firestore.collection('users').doc(user.uid);
-    final existing = await userRef.get();
-    final existingData = existing.data() ?? const <String, dynamic>{};
-    if (existing.exists && existingData['isDeleted'] == true) {
-      await signOut();
-      throw StateError('This account has been removed by an administrator.');
-    }
-    if (existing.exists &&
-        (existingData['isBlacklisted'] == true ||
-            existingData['status'] == 'blacklisted')) {
-      await signOut();
-      throw StateError('This account has been suspended by an administrator.');
-    }
-    final hasExistingRole =
-        existing.exists &&
-        (existingData['role'] as String?)?.isNotEmpty == true;
-    final initialRole = hasExistingRole
-        ? existingData['role'] as String
-        : await _resolveInitialRole();
-    final existingPublicId = existingData['publicId'] as String?;
-    final publicId = (existingPublicId == null || existingPublicId.isEmpty)
-        ? await _generateUniquePublicId()
-        : existingPublicId;
-    final hasSelfieField = existingData.containsKey('selfieUrl');
-    await userRef.set({
-      'uid': user.uid,
-      'email': user.email,
-      if ((existingData['displayName'] as String?)?.trim().isNotEmpty != true)
-        'displayName': user.displayName ?? account.displayName ?? 'TrailGear user',
-      if (!hasSelfieField && user.photoURL != null) 'selfieUrl': user.photoURL,
-      if (!hasExistingRole) 'role': initialRole,
-      if (existingPublicId == null || existingPublicId.isEmpty)
-        'publicId': publicId,
-      if (!existing.exists) 'status': 'active',
-      'updatedAt': FieldValue.serverTimestamp(),
-      if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-    return result;
   }
 
   Future<void> signOut() async {

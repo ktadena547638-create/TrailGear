@@ -63,7 +63,7 @@ class RenterExploreScreen extends ConsumerWidget {
                 ),
                 hubs.when(
                   loading: () => const SizedBox(
-                    height: 190,
+                    height: 180,
                     child: Center(child: CircularProgressIndicator()),
                   ),
                   error: (error, _) => Text(
@@ -118,10 +118,11 @@ class RenterExploreScreen extends ConsumerWidget {
             ),
           ),
         ),
+        const SizedBox(height: 12),
         SizedBox(
-          height: 46,
+          height: 36,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             scrollDirection: Axis.horizontal,
             children: _sections.map((section) {
               final selected = state.selectedSection == section;
@@ -134,19 +135,28 @@ class RenterExploreScreen extends ConsumerWidget {
                       .read(appStateProvider.notifier)
                       .selectSection(section),
                   selectedColor: kPineGreen,
+                  backgroundColor: kPureWhite,
+                  showCheckmark: false,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  side: BorderSide(
+                    color: selected ? kPineGreen : kStoneBorder,
+                  ),
                   labelStyle: TextStyle(
                     color: selected ? kPureWhite : kTrailCharcoal,
-                    fontSize: 11,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               );
             }).toList(),
           ),
         ),
+        const SizedBox(height: 8),
         SizedBox(
-          height: 54,
+          height: 36,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 14, 8, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             scrollDirection: Axis.horizontal,
             children: _categories.map((category) {
               final selected = state.selectedCategory == category;
@@ -158,10 +168,18 @@ class RenterExploreScreen extends ConsumerWidget {
                   onSelected: (_) => ref
                       .read(appStateProvider.notifier)
                       .selectCategory(category),
-                  selectedColor: kSafetyOrange,
+                  selectedColor: kPineGreen,
+                  backgroundColor: kPureWhite,
+                  showCheckmark: false,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  side: BorderSide(
+                    color: selected ? kPineGreen : kStoneBorder,
+                  ),
                   labelStyle: TextStyle(
                     color: selected ? kPureWhite : kTrailCharcoal,
                     fontSize: 12,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               );
@@ -273,9 +291,32 @@ class RenterExploreScreen extends ConsumerWidget {
                   ),
                 );
               }
-              return const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('No listings match these filters.')),
+              return Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: Column(
+                    children: [
+                      const Text(
+                        'No listings match these filters.',
+                        style: TextStyle(
+                          color: kSlateMoss,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () =>
+                            ref.read(appStateProvider.notifier).resetFilters(),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: kPineGreen,
+                          side: const BorderSide(color: kPineGreen),
+                        ),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Reset Filters'),
+                      ),
+                    ],
+                  ),
+                ),
               );
             }
             return Column(

@@ -96,7 +96,7 @@ class ManageGearScreen extends ConsumerWidget {
     ),
     floatingActionButton: FloatingActionButton.extended(
       onPressed: () => _add(context, ref),
-      backgroundColor: kSafetyOrange,
+      backgroundColor: kPineGreen,
       foregroundColor: kPureWhite,
       icon: const Icon(Icons.add),
       label: const Text('Add gear'),

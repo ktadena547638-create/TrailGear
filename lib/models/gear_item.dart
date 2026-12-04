@@ -59,12 +59,16 @@ class GearItem extends Equatable {
   final double ratingTotal;
   final List<GearAddOn> addOns;
   double get averageRating => reviewCount == 0 ? 0 : ratingTotal / reviewCount;
-  bool get canBeRented =>
-      rentable &&
-      !paused &&
-      condition != 'damaged' &&
-      condition != 'retired' &&
-      (stockCapacity ?? stockCount) > 0;
+  bool get canBeRented {
+    final normalized = condition.trim().toLowerCase();
+    return rentable &&
+        !paused &&
+        !pausedByHub &&
+        !underRepair &&
+        normalized != 'damaged' &&
+        normalized != 'retired' &&
+        (stockCapacity ?? stockCount) > 0;
+  }
   String get availabilityMessage {
     if (condition == 'retired') return 'Retired and unavailable';
     if (condition == 'damaged') return 'Unavailable — needs repair';

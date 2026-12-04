@@ -302,7 +302,7 @@ class _RentalHandoverSheetState extends ConsumerState<RentalHandoverSheet> {
           FilledButton.icon(
             onPressed: _busy ? null : _confirmReturn,
             style: FilledButton.styleFrom(
-              backgroundColor: kSafetyOrange,
+              backgroundColor: kPineGreen,
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
             icon: _busy

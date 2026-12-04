@@ -55,16 +55,77 @@ class _ReviewActionButtonState extends ConsumerState<ReviewActionButton> {
   }
 
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
-    onPressed: _busy ? null : _open,
-    icon: _busy
-        ? const SizedBox.square(
-            dimension: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        : const Icon(Icons.star_outline),
-    label: const Text('Review rental'),
-  );
+  Widget build(BuildContext context) {
+    final reviewStream = ref
+        .watch(gearReviewServiceProvider)
+        .watchBookingReview(widget.booking.id);
+    return StreamBuilder<Map<String, dynamic>?>(
+      stream: reviewStream,
+      builder: (context, snapshot) {
+        final existing = snapshot.data;
+        if (existing != null) {
+          final rating = ((existing['rating'] as num?)?.toDouble() ?? 5.0)
+              .clamp(1.0, 5.0);
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              onTap: _busy ? null : _open,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: kLightGreen,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: kPineGreen.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.star_rounded,
+                      size: 16,
+                      color: kWarningAmber,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '★ ${rating.toStringAsFixed(1)} Reviewed',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: kPineGreen,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SizedBox(
+          height: 44,
+          child: OutlinedButton.icon(
+            onPressed: _busy ? null : _open,
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: _busy
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.star_outline, size: 18),
+            label: const Text('Review rental'),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ReviewDialog extends StatefulWidget {
@@ -120,7 +181,7 @@ class _ReviewDialogState extends State<_ReviewDialog> {
                 iconSize: 28,
                 icon: Icon(
                   index < _rating ? Icons.star : Icons.star_border,
-                  color: kSafetyOrange,
+                  color: kWarningAmber,
                 ),
               ),
             ),

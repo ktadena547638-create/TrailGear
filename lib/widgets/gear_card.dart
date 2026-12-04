@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../config/env.dart';
 import '../models/gear_item.dart';
 import '../providers/hubs_provider.dart';
 import '../providers/rental_cart_provider.dart';
 import '../theme/app_colors.dart';
-import 'local_image_provider.dart';
-import 'topo_painter.dart';
+import '../utils/currency.dart';
+import 'gear_details_sheet.dart';
+import 'gear_thumbnail.dart';
 
 class GearCard extends ConsumerWidget {
   const GearCard({required this.gear, super.key});
@@ -17,11 +18,11 @@ class GearCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final image = localImageProvider(gear.photoUrl);
     final hubs = ref.watch(hubsProvider).asData?.value ?? const [];
     final hub = hubs.where((h) => h.id == gear.hubId).firstOrNull;
     final hubActive = hub?.isActive ?? true;
     final canReserve = gear.canBeRented && hubActive;
+
     final statusBadgeText = !hubActive
         ? hub!.statusLabel.toUpperCase()
         : gear.condition == 'damaged'
@@ -33,175 +34,192 @@ class GearCard extends ConsumerWidget {
         : gear.stockCount == 0
         ? 'OUT OF STOCK'
         : '${gear.stockCount} units';
-    final statusMessage = !hubActive
-        ? '${hub!.name} is currently ${hub.statusLabel.toLowerCase()}'
-        : gear.availabilityMessage;
+
+    final statusColor = canReserve
+        ? kPineGreen
+        : (gear.paused || !gear.rentable || gear.condition == 'damaged')
+        ? kWarningAmber
+        : kAlertRed;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Container(
-        decoration: BoxDecoration(
-          color: kPureWhite,
+      child: Material(
+        color: kPureWhite,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: kStoneBorder, width: 1.5),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
+          onTap: () => showGearDetailsSheet(context, gear),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: kStoneBorder, width: 1.25),
             ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 72,
-              height: 96,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0xFF1A4A30), kPineGreen],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.horizontal(
-                  left: Radius.circular(13),
-                ),
-              ),
-              child: Stack(
-                children: [
-                  const Positioned.fill(
-                    child: CustomPaint(painter: TopoPainter()),
-                  ),
-                  Center(
-                    child: image == null
-                        ? Icon(gear.icon, color: kPureWhite, size: 32)
-                        : ClipRRect(
-                            borderRadius: const BorderRadius.horizontal(
-                              left: Radius.circular(13),
-                            ),
-                            child: Image(
-                              image: image,
-                              width: 72,
-                              height: 96,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) =>
-                                  Icon(gear.icon, color: kPureWhite, size: 32),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-                child: Column(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            gear.name,
-                            maxLines: 1,
+                    GearThumbnail(
+                      photoUrl: gear.photoUrl,
+                      fallbackIcon: gear.icon,
+                      size: 84,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  gear.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                    color: kTrailCharcoal,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: canReserve
+                                      ? kLightGreen
+                                      : statusColor.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  statusBadgeText,
+                                  style: TextStyle(
+                                    color: statusColor,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            [
+                              gear.category,
+                              if (gear.specifications.trim().isNotEmpty)
+                                gear.specifications.trim(),
+                              gear.hubName,
+                            ].join(' · '),
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: kTrailCharcoal,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          statusBadgeText,
-                          style: TextStyle(
-                            color: canReserve ? kPineGreen : kAlertRed,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      [
-                        gear.category,
-                        if (gear.specifications.trim().isNotEmpty)
-                          gear.specifications.trim(),
-                        gear.hubName,
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11, color: kSlateMoss),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      gear.reviewCount == 0
-                          ? 'No reviews yet'
-                          : '★ ${gear.averageRating.toStringAsFixed(1)} (${gear.reviewCount} reviews)',
-                      style: const TextStyle(fontSize: 11, color: kSlateMoss),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      statusMessage,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: canReserve ? kSuccessGreen : kAlertRed,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
-                      spacing: 4,
-                      runSpacing: 4,
-                      children: [
-                        const Text(
-                          'Choose hourly or daily to view the matching rate',
-                          style: TextStyle(fontSize: 10, color: kSlateMoss),
-                        ),
-                        if (Env.useSimulatedPayments)
-                          IconButton(
-                            tooltip: 'Add ${gear.name} to rental cart',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: canReserve
-                                ? () {
-                                    final error = ref
-                                        .read(rentalCartProvider.notifier)
-                                        .addGear(gear);
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          error ??
-                                              '${gear.name} added to cart.',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                : null,
-                            icon: const Icon(Icons.add_shopping_cart),
-                          ),
-                        ElevatedButton(
-                          onPressed: canReserve
-                              ? () => context.push('/booking', extra: gear)
-                              : null,
-                          style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            textStyle: const TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.bold,
+                              color: kSlateMoss,
                             ),
                           ),
-                          child: const Text('Reserve'),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.star_rounded,
+                                size: 15,
+                                color: gear.reviewCount > 0
+                                    ? kWarningAmber
+                                    : kSlateMoss,
+                              ),
+                              const SizedBox(width: 3),
+                              Expanded(
+                                child: Text(
+                                  gear.reviewCount == 0
+                                      ? 'No reviews yet'
+                                      : '${gear.averageRating.toStringAsFixed(1)} (${gear.reviewCount})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: kSlateMoss,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${formatPhp(gear.hourlyRate)}/hr · ${formatPhp(gear.dailyRate)}/day',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: kPineGreen,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (Env.useSimulatedPayments) ...[
+                      SizedBox(
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: canReserve
+                              ? () {
+                                  final error = ref
+                                      .read(rentalCartProvider.notifier)
+                                      .addGear(gear);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        error ?? '${gear.name} added to cart.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              : null,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.add_shopping_cart_outlined,
+                            size: 16,
+                          ),
+                          label: const Text('Add to Cart'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    SizedBox(
+                      height: 44,
+                      child: FilledButton(
+                        onPressed: canReserve
+                            ? () => context.push('/booking', extra: gear)
+                            : null,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text('Reserve'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -17,12 +17,24 @@ class HubChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(right: 8),
-    child: ActionChip(
-      label: Text(label, style: const TextStyle(fontSize: 11)),
-      onPressed: onTap,
-      backgroundColor: selected ? kPineGreen : kChalkWhite,
-      labelStyle: TextStyle(color: selected ? kPureWhite : kSlateMoss),
-      side: BorderSide(color: selected ? kPineGreen : kStoneBorder),
+    child: SizedBox(
+      height: 36,
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => onTap(),
+        selectedColor: kPineGreen,
+        backgroundColor: kPureWhite,
+        showCheckmark: false,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+        side: BorderSide(color: selected ? kPineGreen : kStoneBorder),
+        labelStyle: TextStyle(
+          color: selected ? kPureWhite : kTrailCharcoal,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
     ),
   );
 }

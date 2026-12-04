@@ -92,7 +92,7 @@ class VendorQueueCard extends ConsumerWidget {
                       onPressed: () =>
                           showRentalHandoverSheet(context, booking),
                       style: FilledButton.styleFrom(
-                        backgroundColor: kSafetyOrange,
+                        backgroundColor: kPineGreen,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
                           vertical: 8,

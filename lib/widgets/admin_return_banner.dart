@@ -22,7 +22,7 @@ class AdminReturnBanner extends ConsumerWidget {
             children: [
               const Icon(
                 Icons.admin_panel_settings,
-                color: kSafetyOrange,
+                color: kLightGreen,
                 size: 18,
               ),
               const SizedBox(width: 8),
@@ -39,7 +39,7 @@ class AdminReturnBanner extends ConsumerWidget {
               TextButton.icon(
                 onPressed: () => context.go('/admin'),
                 style: TextButton.styleFrom(
-                  foregroundColor: kSafetyOrange,
+                  foregroundColor: kLightGreen,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   minimumSize: const Size(0, 30),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,

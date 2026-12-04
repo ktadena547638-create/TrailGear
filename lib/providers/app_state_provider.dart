@@ -14,6 +14,12 @@ class AppStateController extends Notifier<AppState> {
   void selectSection(String section) =>
       state = state.copyWith(selectedSection: section);
 
+  void resetFilters() => state = state.copyWith(
+    selectedHubId: '',
+    selectedCategory: 'All',
+    selectedSection: 'All',
+  );
+
   void selectGear(String id) => state = state.copyWith(selectedGearId: id);
 
   void setRentalHours(int hours) => state = state.copyWith(rentalHours: hours);

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../models/booking.dart';
+import '../models/gear_item.dart';
 import '../models/hub.dart';
 import '../providers/admin_service_provider.dart';
 import '../providers/auth_service_provider.dart';
@@ -11,10 +13,20 @@ import '../providers/hub_service_provider.dart';
 import '../providers/hubs_provider.dart';
 import '../providers/vendor_bookings_provider.dart';
 import '../theme/app_colors.dart';
+import '../utils/currency.dart';
+import '../utils/date_format.dart';
 import '../utils/error_mapper.dart';
 import '../utils/fleet_metrics.dart';
+import '../utils/sales_metrics.dart';
 import '../widgets/dialogs/hub_editor_dialog.dart';
+import '../widgets/export_sales_dialog.dart';
+import '../widgets/fleet_drilldown_sheet.dart';
+import '../widgets/gear_reviews_panel.dart';
+import '../widgets/gear_thumbnail.dart';
+import '../widgets/hub_map.dart';
 import '../widgets/profile_avatar.dart';
+import '../widgets/sales_calendar_section.dart';
+import '../widgets/status_badge.dart';
 import '../widgets/topo_header.dart';
 import '../widgets/vendor_metric_card.dart';
 
@@ -31,10 +43,17 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   late Future<Map<String, dynamic>> _dashboard;
   String _userSearch = '';
   String _roleFilter = 'all';
+  late DateTime _selectedDay;
+  late int _displayYear;
+  late int _displayMonth;
 
   @override
   void initState() {
     super.initState();
+    final now = DateTime.now();
+    _selectedDay = DateTime(now.year, now.month, now.day);
+    _displayYear = now.year;
+    _displayMonth = now.month;
     _dashboard = ref.read(adminServiceProvider).getDashboard(_periodDays);
   }
 
@@ -70,37 +89,49 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               onPressed: () => context.push('/vendor/manage'),
               icon: const Icon(Icons.inventory_2_outlined),
             ),
-            TextButton.icon(
-              onPressed: () => context.go('/vendor'),
-              style: TextButton.styleFrom(
-                foregroundColor: kPureWhite,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              icon: const Icon(Icons.storefront_outlined, size: 18),
-              label: const Text('Vendor', style: TextStyle(fontSize: 12)),
-            ),
-            TextButton.icon(
-              onPressed: () => context.go('/renter'),
-              style: TextButton.styleFrom(
-                foregroundColor: kPureWhite,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              icon: const Icon(Icons.explore_outlined, size: 18),
-              label: const Text('Renter', style: TextStyle(fontSize: 12)),
-            ),
             IconButton(
               tooltip: 'Profile',
               onPressed: () => context.push('/profile'),
               icon: const Icon(Icons.person_outline),
             ),
-            IconButton(
-              tooltip: 'Sign out',
-              onPressed: _signOut,
-              icon: const Icon(Icons.logout),
+            PopupMenuButton<String>(
+              tooltip: 'More actions',
+              icon: const Icon(Icons.more_vert),
+              onSelected: (value) {
+                if (value == 'vendor') context.go('/vendor');
+                if (value == 'renter') context.go('/renter');
+                if (value == 'signout') _signOut();
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'vendor',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.storefront_outlined, color: kPineGreen),
+                    title: Text('Switch to Vendor'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'renter',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.explore_outlined, color: kPineGreen),
+                    title: Text('Switch to Renter'),
+                  ),
+                ),
+                PopupMenuDivider(),
+                PopupMenuItem(
+                  value: 'signout',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.logout, color: kAlertRed),
+                    title: Text('Sign out'),
+                  ),
+                ),
+              ],
             ),
           ],
           bottom: const TabBar(
@@ -108,7 +139,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             tabAlignment: TabAlignment.start,
             labelColor: kPureWhite,
             unselectedLabelColor: Color(0xCCFFFFFF),
-            indicatorColor: kSafetyOrange,
+            indicatorColor: kPureWhite,
             tabs: [
               Tab(text: 'Overview'),
               Tab(text: 'Users & Roles'),
@@ -148,6 +179,31 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         final conditions = Map<String, dynamic>.from(
           data['conditions'] as Map? ?? const {},
         );
+        final allBookings =
+            ref.watch(vendorBookingsProvider).asData?.value ??
+            const <Booking>[];
+        final allGears =
+            ref.watch(gearProvider).asData?.value ?? const <GearItem>[];
+        final cutoff = DateTime.now().subtract(Duration(days: _periodDays));
+        final periodBookings = allBookings.where((b) {
+          final d = b.returnedAt ?? b.createdAt ?? b.startAt;
+          return !d.isBefore(cutoff);
+        }).toList();
+        final periodSales = SalesSummary.fromBookings(periodBookings);
+        final fleetMetrics = FleetMetrics.compute(
+          gears: allGears,
+          bookings: allBookings,
+        );
+        final totalActiveUnits =
+            fleetMetrics.readyToRent +
+            fleetMetrics.forPickup +
+            fleetMetrics.inUse;
+        final utilizationPct = totalActiveUnits == 0
+            ? 0.0
+            : ((fleetMetrics.forPickup + fleetMetrics.inUse) /
+                      totalActiveUnits) *
+                  100;
+
         return RefreshIndicator(
           onRefresh: () async {
             _selectPeriod(_periodDays);
@@ -157,37 +213,83 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             children: [
               const TopoHeader(
                 title: 'TrailGear overview',
-                subtitle: 'Super-Admin control center',
+                subtitle: 'Admin control center',
               ),
               Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    DropdownButtonFormField<int>(
-                      initialValue: _periodDays,
-                      decoration: const InputDecoration(
-                        labelText: 'Rental reporting period',
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 7, child: Text('Last 7 days')),
-                        DropdownMenuItem(value: 30, child: Text('Last 30 days')),
-                        DropdownMenuItem(value: 90, child: Text('Last 90 days')),
-                        DropdownMenuItem(
-                          value: 365,
-                          child: Text('Last 12 months'),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<int>(
+                            initialValue: _periodDays,
+                            decoration: const InputDecoration(
+                              labelText: 'Rental reporting period',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 7,
+                                child: Text('Last 7 days'),
+                              ),
+                              DropdownMenuItem(
+                                value: 30,
+                                child: Text('Last 30 days'),
+                              ),
+                              DropdownMenuItem(
+                                value: 90,
+                                child: Text('Last 90 days'),
+                              ),
+                              DropdownMenuItem(
+                                value: 365,
+                                child: Text('Last 12 months'),
+                              ),
+                            ],
+                            onChanged: (value) {
+                              if (value != null) _selectPeriod(value);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            onPressed: () => showExportSalesDialog(
+                              context,
+                              allBookings: allBookings,
+                              selectedDay: _selectedDay,
+                              selectedYear: _displayYear,
+                              selectedMonth: _displayMonth,
+                              includeAllTime: true,
+                            ),
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('Export'),
+                          ),
                         ),
                       ],
-                      onChanged: (value) {
-                        if (value != null) _selectPeriod(value);
-                      },
                     ),
                     const SizedBox(height: 12),
                     _buildLiveFleetBreakdown(),
                     const SizedBox(height: 12),
-                    _metric(
-                      'Completed rentals',
-                      '${data['completedRentals'] ?? 0}',
+                    _buildAdminSalesOverviewCard(
+                      periodSales: periodSales,
+                      utilizationPct: utilizationPct,
+                      completedRentals:
+                          (data['completedRentals'] as num?)?.toInt() ??
+                          periodSales.completedOrders,
+                    ),
+                    const SizedBox(height: 12),
+                    SalesCalendarSection(
+                      bookings: allBookings,
+                      selectedDay: _selectedDay,
+                      displayYear: _displayYear,
+                      displayMonth: _displayMonth,
+                      onSelectDay: (day) => setState(() => _selectedDay = day),
+                      onChangeMonth: (year, month) => setState(() {
+                        _displayYear = year;
+                        _displayMonth = month;
+                      }),
                     ),
                     const SizedBox(height: 18),
                     const Text(
@@ -197,6 +299,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     _usageList(
                       data['mostUsed'],
                       empty: 'No completed rentals in this period.',
+                      gears: allGears,
+                      bookings: allBookings,
                     ),
                     const SizedBox(height: 14),
                     const Text(
@@ -206,6 +310,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     _usageList(
                       data['leastUsed'],
                       empty: 'No additional items to compare',
+                      gears: allGears,
+                      bookings: allBookings,
                     ),
                     const SizedBox(height: 20),
                     const Text(
@@ -217,11 +323,37 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _condition('Good', conditions['good']),
-                        _condition('Fair / Worn', conditions['fairWorn']),
-                        _condition('Damaged', conditions['damaged']),
-                        _condition('Under repair', conditions['underRepair']),
-                        _condition('Retired', conditions['retired']),
+                        _condition(
+                          'Good',
+                          conditions['good'],
+                          allGears.where((g) => g.condition == 'good').toList(),
+                        ),
+                        _condition(
+                          'Fair / Worn',
+                          conditions['fairWorn'],
+                          allGears
+                              .where((g) => g.condition == 'fair_worn')
+                              .toList(),
+                        ),
+                        _condition(
+                          'Damaged',
+                          conditions['damaged'],
+                          allGears
+                              .where((g) => g.condition == 'damaged')
+                              .toList(),
+                        ),
+                        _condition(
+                          'Under repair',
+                          conditions['underRepair'],
+                          allGears.where((g) => g.underRepair).toList(),
+                        ),
+                        _condition(
+                          'Retired',
+                          conditions['retired'],
+                          allGears
+                              .where((g) => g.condition == 'retired')
+                              .toList(),
+                        ),
                       ],
                     ),
                   ],
@@ -900,46 +1032,43 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                           'Hours: ${hub.operatingHours} · (${hub.latitude.toStringAsFixed(4)}, ${hub.longitude.toStringAsFixed(4)})',
                           style: const TextStyle(color: kSlateMoss, fontSize: 12),
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
+                        const SizedBox(height: 12),
+                        Row(
                           children: [
-                            OutlinedButton.icon(
-                              onPressed: () => _editHub(hub),
-                              icon: const Icon(Icons.edit_outlined, size: 16),
-                              label: const Text('Edit'),
-                            ),
-                            PopupMenuButton<String>(
-                              onSelected: (status) =>
-                                  _changeHubStatus(hub, status),
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'active',
-                                  child: Text('Set Active'),
+                            Expanded(
+                              child: SizedBox(
+                                height: 40,
+                                child: FilledButton.icon(
+                                  onPressed: () => _openHubDetailsSheet(hub),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: kPineGreen,
+                                    foregroundColor: kPureWhite,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.visibility_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('View Details'),
                                 ),
-                                PopupMenuItem(
-                                  value: 'renovation',
-                                  child: Text('Set Under Renovation'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'closed',
-                                  child: Text('Set Closed'),
-                                ),
-                              ],
-                              child: OutlinedButton.icon(
-                                onPressed: null,
-                                icon: const Icon(Icons.sync_alt, size: 16),
-                                label: const Text('Status'),
                               ),
                             ),
-                            TextButton.icon(
-                              onPressed: () => _deleteHub(hub),
-                              style: TextButton.styleFrom(
-                                foregroundColor: kAlertRed,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: SizedBox(
+                                height: 40,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _editHub(hub),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: kPineGreen,
+                                    side: const BorderSide(color: kPineGreen),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.edit_outlined,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Edit Hub'),
+                                ),
                               ),
-                              icon: const Icon(Icons.delete_outline, size: 16),
-                              label: const Text('Delete'),
                             ),
                           ],
                         ),
@@ -954,28 +1083,244 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   }
 
   Widget _hubStatusChip(Hub hub) {
-    final color = switch (hub.status) {
-      'active' => kSuccessGreen,
-      'renovation' => kSafetyOrange,
-      _ => kAlertRed,
+    final (bgColor, fgColor) = switch (hub.status) {
+      'active' => (const Color(0xFFE6F4EA), const Color(0xFF1B4332)),
+      'renovation' => (const Color(0xFFFEF3C7), const Color(0xFFB45309)),
+      _ => (const Color(0xFFFDECEA), const Color(0xFFB42318)),
     };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: bgColor,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color),
+        border: Border.all(color: fgColor),
       ),
       child: Text(
         hub.statusLabel,
         style: TextStyle(
-          color: color,
+          color: fgColor,
           fontSize: 11,
           fontWeight: FontWeight.bold,
         ),
       ),
     );
   }
+
+  Future<void> _openHubDetailsSheet(Hub hub) async {
+    final allGears =
+        ref.read(gearProvider).asData?.value ?? const <GearItem>[];
+    final assignedGearCount = allGears.where((g) => g.hubId == hub.id).length;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kPureWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.78,
+        minChildSize: 0.5,
+        maxChildSize: 0.94,
+        builder: (_, scrollController) => SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: kStoneBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  controller: scrollController,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            hub.name,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                              color: kTrailCharcoal,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _hubStatusChip(hub),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: HubMap(
+                        hubs: [hub],
+                        selectedHubId: hub.id,
+                        onSelect: (_) {},
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: kChalkWhite,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: kStoneBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _hubDetailRow(
+                            Icons.location_on_outlined,
+                            'Address',
+                            hub.address.isEmpty
+                                ? 'No address recorded'
+                                : hub.address,
+                          ),
+                          const SizedBox(height: 10),
+                          _hubDetailRow(
+                            Icons.schedule_outlined,
+                            'Operating Hours',
+                            hub.operatingHours,
+                          ),
+                          const SizedBox(height: 10),
+                          _hubDetailRow(
+                            Icons.my_location_outlined,
+                            'Coordinates',
+                            '${hub.latitude.toStringAsFixed(5)}, ${hub.longitude.toStringAsFixed(5)}',
+                          ),
+                          const SizedBox(height: 10),
+                          _hubDetailRow(
+                            Icons.inventory_2_outlined,
+                            'Assigned Gear',
+                            '$assignedGearCount ${assignedGearCount == 1 ? 'listing' : 'listings'}',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Quick Actions',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: kTrailCharcoal,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _changeHubStatus(
+                              hub,
+                              hub.isActive ? 'closed' : 'active',
+                            );
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: kPineGreen,
+                            foregroundColor: kPureWhite,
+                          ),
+                          icon: Icon(
+                            hub.isActive
+                                ? Icons.pause_circle_outline
+                                : Icons.check_circle_outline,
+                            size: 18,
+                          ),
+                          label: Text(
+                            hub.isActive ? 'Set Closed' : 'Set Active',
+                          ),
+                        ),
+                        if (hub.status != 'renovation')
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(sheetContext);
+                              _changeHubStatus(hub, 'renovation');
+                            },
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFB45309),
+                              side: const BorderSide(color: Color(0xFFB45309)),
+                            ),
+                            icon: const Icon(
+                              Icons.construction_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('Maintenance'),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _editHub(hub);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: kPineGreen,
+                            side: const BorderSide(color: kPineGreen),
+                          ),
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Edit'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _deleteHub(hub);
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFB42318),
+                            side: const BorderSide(color: Color(0xFFB42318)),
+                          ),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text('Delete'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _hubDetailRow(IconData icon, String label, String value) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(icon, size: 18, color: kPineGreen),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 11.5, color: kSlateMoss),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: kTrailCharcoal,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   Future<void> _createHub() async {
     final created = await showDialog<Hub>(
@@ -1146,11 +1491,25 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             VendorMetricCard(
               label: 'Ready to Rent',
               value: '${metrics.readyToRent}',
+              onTap: () => showFleetStatusDrilldownSheet(
+                context,
+                title: 'Ready to Rent',
+                gears: gears,
+                bookings: bookings,
+                filter: FleetStatusFilter.readyToRent,
+              ),
             ),
             const SizedBox(width: 8),
             VendorMetricCard(
               label: 'For Pickup',
               value: '${metrics.forPickup}',
+              onTap: () => showFleetStatusDrilldownSheet(
+                context,
+                title: 'For Pickup',
+                gears: gears,
+                bookings: bookings,
+                filter: FleetStatusFilter.forPickup,
+              ),
             ),
           ],
         ),
@@ -1160,11 +1519,25 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             VendorMetricCard(
               label: 'In Use',
               value: '${metrics.inUse}',
+              onTap: () => showFleetStatusDrilldownSheet(
+                context,
+                title: 'In Use',
+                gears: gears,
+                bookings: bookings,
+                filter: FleetStatusFilter.inUse,
+              ),
             ),
             const SizedBox(width: 8),
             VendorMetricCard(
               label: 'Inactive / In Repair',
               value: '${metrics.inactiveOrInRepair}',
+              onTap: () => showFleetStatusDrilldownSheet(
+                context,
+                title: 'Inactive / In Repair',
+                gears: gears,
+                bookings: bookings,
+                filter: FleetStatusFilter.inactiveOrInRepair,
+              ),
             ),
           ],
         ),
@@ -1172,22 +1545,104 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     );
   }
 
-  Widget _metric(String label, String value) => Card(
-    color: kPureWhite,
-    child: ListTile(
-      title: Text(label),
-      trailing: Text(
-        value,
-        style: const TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.bold,
-          color: kPineGreen,
-        ),
+  Widget _buildAdminSalesOverviewCard({
+    required SalesSummary periodSales,
+    required double utilizationPct,
+    required int completedRentals,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: kPureWhite,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kStoneBorder),
       ),
-    ),
-  );
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.analytics_outlined, size: 18, color: kPineGreen),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Sales & Operations Overview',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: kTrailCharcoal,
+                  ),
+                ),
+              ),
+              Text(
+                formatPhp(periodSales.totalGrossSales),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: kPineGreen,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: kStoneBorder),
+          const SizedBox(height: 10),
+          _adminSummaryRow(
+            'Base Rental Revenue',
+            formatPhp(periodSales.baseRentalSales),
+          ),
+          _adminSummaryRow(
+            'Add-On Revenue',
+            formatPhp(periodSales.addOnSales),
+          ),
+          _adminSummaryRow('Total Orders', '${periodSales.totalOrders}'),
+          _adminSummaryRow('Completed Rentals', '$completedRentals'),
+          _adminSummaryRow(
+            'Active / Pickup Orders',
+            '${periodSales.activeOrPickupOrders}',
+          ),
+          _adminSummaryRow(
+            'Cancelled / Expired / Failed',
+            '${periodSales.cancelledOrFailedOrders}',
+          ),
+          _adminSummaryRow(
+            'Fleet Utilization',
+            '${utilizationPct.toStringAsFixed(1)}%',
+            isLast: true,
+          ),
+        ],
+      ),
+    );
+  }
 
-  Widget _usageList(dynamic value, {required String empty}) {
+  Widget _adminSummaryRow(String label, String value, {bool isLast = false}) =>
+      Padding(
+        padding: EdgeInsets.only(bottom: isLast ? 0 : 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 13, color: kSlateMoss),
+            ),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: kTrailCharcoal,
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _usageList(
+    dynamic value, {
+    required String empty,
+    required List<GearItem> gears,
+    required List<Booking> bookings,
+  }) {
     final entries = value is List ? value : const [];
     if (entries.isEmpty) {
       return Padding(
@@ -1195,11 +1650,15 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         child: Text(empty, style: const TextStyle(color: kSlateMoss)),
       );
     }
+    final gearById = {for (final g in gears) g.id: g};
     return Column(
       children: entries.map((entry) {
         final item = Map<String, dynamic>.from(entry as Map);
+        final gearId = (item['gearId'] as String? ?? '').trim();
         final rawName = (item['name'] as String? ?? '').trim();
         final title = rawName.isEmpty ? 'Unnamed Gear' : rawName;
+        final completedCount = (item['completedRentals'] as num?)?.toInt() ?? 0;
+
         return Card(
           color: kPureWhite,
           margin: const EdgeInsets.only(top: 8),
@@ -1207,14 +1666,31 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
             borderRadius: BorderRadius.circular(12),
             side: const BorderSide(color: kStoneBorder),
           ),
-          child: ListTile(
-            title: Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _openGearPerformanceSheet(
+              gearId: gearId,
+              fallbackName: title,
+              completedRentals: completedCount,
+              gear: gearById[gearId],
+              allBookings: bookings,
             ),
-            trailing: Text(
-              '${item['completedRentals'] ?? 0} rentals',
-              style: const TextStyle(color: kSlateMoss),
+            child: ListTile(
+              title: Text(
+                title,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$completedCount rentals',
+                    style: const TextStyle(color: kSlateMoss),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.chevron_right, color: kPineGreen, size: 20),
+                ],
+              ),
             ),
           ),
         );
@@ -1222,6 +1698,236 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     );
   }
 
-  Widget _condition(String label, dynamic count) =>
-      Chip(label: Text('$label: ${count ?? 0}'), backgroundColor: kLightGreen);
+  Future<void> _openGearPerformanceSheet({
+    required String gearId,
+    required String fallbackName,
+    required int completedRentals,
+    required GearItem? gear,
+    required List<Booking> allBookings,
+  }) async {
+    final gearBookings = allBookings
+        .where((b) => b.gearId == gearId)
+        .toList()
+      ..sort((a, b) => bookingActivityDate(b).compareTo(bookingActivityDate(a)));
+
+    var totalRevenue = 0.0;
+    for (final b in gearBookings) {
+      if (isRevenueBooking(b)) {
+        totalRevenue += b.totalAmount;
+      }
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kPureWhite,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        minChildSize: 0.55,
+        maxChildSize: 0.95,
+        builder: (_, scrollController) => SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: kStoneBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  controller: scrollController,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                  children: [
+                    GearThumbnail(
+                      photoUrl: gear?.photoUrl,
+                      fallbackIcon: gear?.icon ?? Icons.terrain,
+                      isDetailView: true,
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      gear?.name ?? fallbackName,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: kTrailCharcoal,
+                      ),
+                    ),
+                    if (gear != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '${gear.category} · ${gear.hubName} · ${gear.condition} · ${gear.stockCount} units',
+                        style: const TextStyle(fontSize: 13, color: kSlateMoss),
+                      ),
+                      if (gear.specifications.trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Specs: ${gear.specifications.trim()}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: kSlateMoss,
+                          ),
+                        ),
+                      ],
+                    ],
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _perfStatCard(
+                            'Total Rentals',
+                            '${gearBookings.isEmpty ? completedRentals : gearBookings.length}',
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _perfStatCard(
+                            'Total Revenue',
+                            formatPhp(totalRevenue),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    if (gear != null) ...[
+                      Text(
+                        gear.reviewCount == 0
+                            ? 'Customer Reviews (No reviews yet)'
+                            : 'Customer Reviews (★ ${gear.averageRating.toStringAsFixed(1)} · ${gear.reviewCount})',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: kTrailCharcoal,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      GearReviewsPanel(gearId: gear.id),
+                      const SizedBox(height: 16),
+                    ],
+                    const Text(
+                      'Recent Rental History',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: kTrailCharcoal,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (gearBookings.isEmpty)
+                      const Text(
+                        'No rental history recorded for this item yet.',
+                        style: TextStyle(color: kSlateMoss, fontSize: 13),
+                      )
+                    else
+                      ...gearBookings.take(10).map(
+                        (b) => Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: kChalkWhite,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: kStoneBorder),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      b.renterName,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13.5,
+                                        color: kTrailCharcoal,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    formatPhp(b.totalAmount),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                      color: kPineGreen,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${formatReadableDate(bookingActivityDate(b))} · ${b.rentalUnits} ${b.billingUnit == 'daily' ? 'day(s)' : 'hr(s)'}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: kSlateMoss,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              StatusBadge(status: b.status),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _perfStatCard(String label, String value) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: kLightGreen,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: kStoneBorder),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11.5, color: kSlateMoss),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: kPineGreen,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _condition(String label, dynamic count, List<GearItem> matchingGears) =>
+      ActionChip(
+        label: Text('$label: ${count ?? matchingGears.length}'),
+        backgroundColor: kLightGreen,
+        side: BorderSide(color: kPineGreen.withValues(alpha: 0.25)),
+        avatar: const Icon(
+          Icons.chevron_right,
+          size: 16,
+          color: kPineGreen,
+        ),
+        onPressed: () => showConditionDrilldownSheet(
+          context,
+          title: '$label Gear',
+          gears: matchingGears,
+        ),
+      );
 }

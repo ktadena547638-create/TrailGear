@@ -1,8 +1,7 @@
-import 'dart:typed_data';
-
 import 'package:camera/camera.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/env.dart';
@@ -117,9 +116,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _googleSignIn() async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
-      await ref.read(authServiceProvider).signInWithGoogle();
+      final credential = await ref.read(authServiceProvider).signInWithGoogle();
+      if (credential == null) return;
+    } on FirebaseAuthException catch (error) {
+      _showMessage('Google sign-in failed: ${ErrorMapper.message(error)}');
+    } on PlatformException catch (error) {
+      _showMessage('Google sign-in failed: ${ErrorMapper.message(error)}');
     } catch (error) {
       _showMessage('Google sign-in failed: ${ErrorMapper.message(error)}');
     } finally {

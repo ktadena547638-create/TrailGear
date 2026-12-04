@@ -24,14 +24,15 @@ class FleetMetrics {
 
     for (final gear in gears) {
       final units = gear.stockCapacity ?? gear.stockCount;
+      final normalizedCondition = gear.condition.trim().toLowerCase();
       final isInactiveOrRepair =
           !gear.canBeRented ||
           gear.underRepair ||
           gear.paused ||
           gear.pausedByHub ||
           !gear.rentable ||
-          gear.condition == 'damaged' ||
-          gear.condition == 'retired';
+          normalizedCondition == 'damaged' ||
+          normalizedCondition == 'retired';
 
       if (isInactiveOrRepair) {
         inactiveOrInRepair += units > 0 ? units : 1;

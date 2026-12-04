@@ -45,6 +45,13 @@ class GearReviewService {
     return snapshot.data();
   }
 
+  Stream<Map<String, dynamic>?> watchBookingReview(String bookingId) =>
+      _firestore
+          .collection('reviews')
+          .doc(bookingId)
+          .snapshots()
+          .map((snapshot) => snapshot.data());
+
   Future<void> saveReview({
     required String bookingId,
     required int rating,

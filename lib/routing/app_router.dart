@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,17 +27,19 @@ import '../widgets/admin_return_banner.dart';
 import '../widgets/route_error_screen.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final auth = ref.watch(authStateProvider);
   final router = GoRouter(
     initialLocation: '/',
     redirect: (context, state) async {
+      final auth = ref.read(authStateProvider);
       final location = state.matchedLocation;
-      if (auth.isLoading) return location == '/loading' ? null : '/loading';
+      if (auth.isLoading && !auth.hasValue) {
+        return location == '/loading' ? null : '/loading';
+      }
       if (auth.hasError) {
         return location == '/auth-error' ? null : '/auth-error';
       }
 
-      final user = auth.value;
+      final user = auth.asData?.value ?? FirebaseAuth.instance.currentUser;
       if (user == null) {
         return location == '/login' || location == '/selfie' ? null : '/login';
       }
@@ -216,6 +219,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.listen(authStateProvider, (_, _) => router.refresh());
   ref.listen(userProfileProvider, (_, _) => router.refresh());
   ref.onDispose(router.dispose);
   return router;
