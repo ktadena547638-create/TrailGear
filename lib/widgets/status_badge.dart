@@ -1,8 +1,10 @@
+// Color-coded pill badge showing a booking's current lifecycle status.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../models/booking.dart';
 import '../theme/app_colors.dart';
 
+// Maps each BookingStatus value to a label and background/text color pair.
 class StatusBadge extends StatelessWidget {
   const StatusBadge({required this.status, super.key});
 
@@ -17,16 +19,16 @@ class StatusBadge extends StatelessWidget {
         'PAID • READY FOR PICKUP',
       ),
       BookingStatus.active => (
-        const Color(0xFFFFF3E0),
-        kSafetyOrange,
+        const Color(0xFFE8F5E9),
+        kSuccessGreen,
         'ACTIVE SESSION',
       ),
       BookingStatus.returned => (kLightGreen, kSlateMoss, 'RETURNED'),
       BookingStatus.cancelled => (kLightGreen, kSlateMoss, 'CANCELLED'),
       BookingStatus.pending => (
-        const Color(0xFFFFF3E0),
-        kSafetyOrange,
-        'PAYMENT PENDING',
+        const Color(0xFFFEF3C7),
+        kWarningAmber,
+        'AWAITING QR SCAN AT HUB',
       ),
       BookingStatus.expired => (kLightGreen, kSlateMoss, 'EXPIRED'),
       BookingStatus.paymentFailed => (

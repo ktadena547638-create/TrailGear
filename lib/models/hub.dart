@@ -1,6 +1,8 @@
+// Defines the Hub data model for physical TrailGear pickup and return locations.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:equatable/equatable.dart';
 
+// Represents a rental hub with coordinates, operating hours, and availability status.
 class Hub extends Equatable {
   const Hub({
     required this.id,
@@ -23,14 +25,17 @@ class Hub extends Equatable {
   final String operatingHours;
   final String status;
 
+  // Returns true if the hub is open for bookings and pickups.
   bool get isActive => status == 'active';
 
+  // Converts the stored status code into a display label for the UI.
   String get statusLabel => switch (status) {
     'renovation' => 'Under Renovation',
     'closed' => 'Closed',
     _ => 'Active',
   };
 
+  // Builds a Hub from a Firestore document, defaulting coordinates to Davao City if missing.
   factory Hub.fromDocument(DocumentSnapshot<Map<String, dynamic>> document) {
     final data = document.data() ?? <String, dynamic>{};
     final rawStatus = data['status'] as String? ?? 'active';
@@ -49,6 +54,7 @@ class Hub extends Equatable {
     );
   }
 
+  // Serializes this hub into a Firestore-ready map.
   Map<String, Object?> toMap() => {
     'name': name.trim(),
     'latitude': latitude,
@@ -61,6 +67,7 @@ class Hub extends Equatable {
     'updatedAt': FieldValue.serverTimestamp(),
   };
 
+  // Returns a modified copy of this hub for editing dialogs.
   Hub copyWith({
     String? id,
     String? name,

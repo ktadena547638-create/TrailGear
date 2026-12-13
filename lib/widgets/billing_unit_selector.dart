@@ -1,5 +1,7 @@
+// Segmented toggle for choosing hourly or daily rental pricing.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
+// Lets renters pick between hourly and daily billing units during checkout.
 class BillingUnitSelector extends StatelessWidget {
   const BillingUnitSelector({
     required this.selected,

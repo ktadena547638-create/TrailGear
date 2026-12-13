@@ -1,3 +1,6 @@
+// Handles email and Google sign-in, registration, sign-out, and user role lookup.
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -6,6 +9,7 @@ import 'package:camera/camera.dart';
 import '../config/env.dart';
 import 'cloudinary_selfie_service.dart';
 
+// Manages authentication flows and keeps user profile documents in sync.
 class AuthService {
   AuthService({
     FirebaseAuth? auth,
@@ -27,7 +31,7 @@ class AuthService {
   Map<String, dynamic>? _cachedClaims;
 
   GoogleSignIn get _googleSignInClient =>
-      _googleSignIn ??= GoogleSignIn();
+      _googleSignIn ??= GoogleSignIn(scopes: const ['email', 'profile']);
 
   Stream<User?> get authChanges => _auth.authStateChanges();
 
@@ -36,18 +40,107 @@ class AuthService {
     _cachedClaims = null;
   }
 
+  // Assigns admin to the very first registered user, and renter to everyone after.
+  Future<String> _resolveInitialRole() async {
+    try {
+      final existingAdmins = await _firestore
+          .collection('users')
+          .where('role', isEqualTo: 'admin')
+          .limit(1)
+          .get();
+      return existingAdmins.docs.isEmpty ? 'admin' : 'renter';
+    } catch (_) {
+      return 'renter';
+    }
+  }
+
+  // Generates a random 6-digit public ID and checks Firestore to avoid collisions.
+  Future<String> _generateUniquePublicId() async {
+    final random = math.Random.secure();
+    for (var attempt = 0; attempt < 6; attempt++) {
+      final candidate = (100000 + random.nextInt(900000)).toString();
+      try {
+        final existing = await _firestore
+            .collection('users')
+            .where('publicId', isEqualTo: candidate)
+            .limit(1)
+            .get();
+        if (existing.docs.isEmpty) return candidate;
+      } catch (_) {
+        return candidate;
+      }
+    }
+    return (100000 + random.nextInt(900000)).toString();
+  }
+
+  // Signs in with email and password, blocking deleted or blacklisted accounts.
   Future<UserCredential> signIn(String email, String password) async {
     _clearClaimsCache();
-    return _auth.signInWithEmailAndPassword(
+    final credential = await _auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
+    final user = credential.user;
+    if (user != null) {
+      final userRef = _firestore.collection('users').doc(user.uid);
+      final existing = await userRef.get();
+      if (!existing.exists) {
+        await _auth.signOut();
+        throw StateError(
+          'This account has been removed by an administrator.',
+        );
+      }
+      final existingData = existing.data() ?? const <String, dynamic>{};
+      if (existingData['isDeleted'] == true) {
+        await _auth.signOut();
+        throw StateError(
+          'This account has been removed by an administrator.',
+        );
+      }
+      if (existingData['isBlacklisted'] == true ||
+          existingData['status'] == 'blacklisted') {
+        await _auth.signOut();
+        throw StateError(
+          'This account has been suspended by an administrator.',
+        );
+      }
+      // Backfill role or publicId, and migrate legacy vendor role to staff.
+      final existingRole = existingData['role'] as String?;
+      final existingPublicId = existingData['publicId'] as String?;
+      final needsRoleMigration = existingRole == 'vendor';
+      if (existingRole == null ||
+          existingRole.isEmpty ||
+          needsRoleMigration ||
+          existingPublicId == null ||
+          existingPublicId.isEmpty) {
+        final initialRole = (existingRole == null || existingRole.isEmpty)
+            ? await _resolveInitialRole()
+            : (needsRoleMigration ? 'staff' : existingRole);
+        final publicId = (existingPublicId == null || existingPublicId.isEmpty)
+            ? await _generateUniquePublicId()
+            : existingPublicId;
+        await userRef.set({
+          'uid': user.uid,
+          'email': user.email,
+          if ((existingData['displayName'] as String?)?.isNotEmpty != true)
+            'displayName': user.displayName ?? 'TrailGear user',
+          'role': initialRole,
+          'publicId': publicId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    }
+    return credential;
   }
 
+  // Creates a Firebase Auth account, uploads the selfie, and saves the Firestore user profile.
   Future<UserCredential> register({
     required String email,
     required String password,
     required String displayName,
+    required String username,
+    String phone = '',
+    String bio = '',
     XFile? selfie,
   }) async {
     final credential = await _auth.createUserWithEmailAndPassword(
@@ -60,12 +153,19 @@ class AuthService {
       final uploadedSelfie = selfie == null
           ? null
           : await _selfies.uploadSelfie(user.uid, selfie);
+      final initialRole = await _resolveInitialRole();
+      final publicId = await _generateUniquePublicId();
       await _firestore.collection('users').doc(user.uid).set({
         'uid': user.uid,
         'email': user.email,
         'displayName': displayName.trim(),
+        'username': username.trim().replaceFirst(RegExp(r'^@+'), ''),
+        if (phone.trim().isNotEmpty) 'phone': phone.trim(),
+        if (bio.trim().isNotEmpty) 'bio': bio.trim(),
         if (uploadedSelfie != null) 'selfieUrl': uploadedSelfie.url,
-        'role': 'renter',
+        'role': initialRole,
+        'publicId': publicId,
+        'status': 'active',
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
@@ -73,6 +173,7 @@ class AuthService {
       _clearClaimsCache();
       return credential;
     } catch (error) {
+      // Roll back partial profile or auth account if any registration step fails.
       final cleanupErrors = <Object>[];
       try {
         await _firestore.collection('users').doc(user.uid).delete();
@@ -93,39 +194,80 @@ class AuthService {
     }
   }
 
-  Future<UserCredential> signInWithGoogle() async {
+  // Signs in with Google, creates or updates the user profile, and checks account status.
+  Future<UserCredential?> signInWithGoogle() async {
     if (Env.isLocalMode) {
       throw StateError('Google sign-in is disabled in the local demo.');
     }
+    try {
+      await _googleSignInClient.signOut();
+    } catch (_) {
+      // Ignore stale session sign-out errors before re-prompting.
+    }
     final account = await _googleSignInClient.signIn();
     if (account == null) {
-      throw StateError('Google sign-in was cancelled.');
+      return null;
     }
-    final tokens = await account.authentication;
-    final credential = GoogleAuthProvider.credential(
-      accessToken: tokens.accessToken,
-      idToken: tokens.idToken,
-    );
-    final result = await _auth.signInWithCredential(credential);
-    _clearClaimsCache();
-    final user = result.user!;
-    final userRef = _firestore.collection('users').doc(user.uid);
-    final existing = await userRef.get();
-    final hasExistingRole =
-        existing.exists &&
-        (existing.data()?['role'] as String?)?.isNotEmpty == true;
-    await userRef.set({
-      'uid': user.uid,
-      'email': user.email,
-      'displayName': user.displayName ?? 'TrailGear renter',
-      'selfieUrl': user.photoURL,
-      if (!hasExistingRole) 'role': 'renter',
-      'updatedAt': FieldValue.serverTimestamp(),
-      if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-    return result;
+    try {
+      final tokens = await account.authentication;
+      if (tokens.idToken == null && tokens.accessToken == null) {
+        throw StateError(
+          'Google Sign-In did not return an auth token. Verify your SHA-1 fingerprint and OAuth client in Firebase Console.',
+        );
+      }
+      final credential = GoogleAuthProvider.credential(
+        accessToken: tokens.accessToken,
+        idToken: tokens.idToken,
+      );
+      final result = await _auth.signInWithCredential(credential);
+      _clearClaimsCache();
+      final user = result.user!;
+      final userRef = _firestore.collection('users').doc(user.uid);
+      final existing = await userRef.get();
+      final existingData = existing.data() ?? const <String, dynamic>{};
+      if (existing.exists && existingData['isDeleted'] == true) {
+        await signOut();
+        throw StateError('This account has been removed by an administrator.');
+      }
+      if (existing.exists &&
+          (existingData['isBlacklisted'] == true ||
+              existingData['status'] == 'blacklisted')) {
+        await signOut();
+        throw StateError('This account has been suspended by an administrator.');
+      }
+      final rawExistingRole = existingData['role'] as String?;
+      final hasExistingRole =
+          existing.exists && rawExistingRole?.isNotEmpty == true;
+      final initialRole = hasExistingRole
+          ? (rawExistingRole == 'vendor' ? 'staff' : rawExistingRole!)
+          : await _resolveInitialRole();
+      final needsRoleMigration = rawExistingRole == 'vendor';
+      final existingPublicId = existingData['publicId'] as String?;
+      final publicId = (existingPublicId == null || existingPublicId.isEmpty)
+          ? await _generateUniquePublicId()
+          : existingPublicId;
+      final hasSelfieField = existingData.containsKey('selfieUrl');
+      await userRef.set({
+        'uid': user.uid,
+        'email': user.email,
+        if ((existingData['displayName'] as String?)?.trim().isNotEmpty != true)
+          'displayName': user.displayName ?? account.displayName ?? 'TrailGear user',
+        if (!hasSelfieField && user.photoURL != null) 'selfieUrl': user.photoURL,
+        if (!hasExistingRole || needsRoleMigration) 'role': initialRole,
+        if (existingPublicId == null || existingPublicId.isEmpty)
+          'publicId': publicId,
+        if (!existing.exists) 'status': 'active',
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (!existing.exists) 'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      return result;
+    } catch (_) {
+      _clearClaimsCache();
+      rethrow;
+    }
   }
 
+  // Signs out of both Google Sign-In (if used) and Firebase Auth.
   Future<void> signOut() async {
     _clearClaimsCache();
     final isGoogleUser =
@@ -157,24 +299,28 @@ class AuthService {
     }
   }
 
+  // Reads the user's role from Firestore first, normalizing legacy vendor to staff.
   Future<String> getUserRole(User user) async {
     try {
       final doc = await _firestore.collection('users').doc(user.uid).get();
       final firestoreRole = doc.data()?['role'] as String?;
       if (firestoreRole != null && firestoreRole.isNotEmpty) {
-        return firestoreRole;
+        return firestoreRole == 'vendor' ? 'staff' : firestoreRole;
       }
     } catch (_) {
       // Fall back to cached claims if Firestore is temporarily unavailable.
     }
     final claims = await _getClaims(user);
-    if (claims['role'] is String) return claims['role'] as String;
-    if (claims['vendor'] == true) return 'vendor';
+    if (claims['role'] is String) {
+      final claimRole = claims['role'] as String;
+      return claimRole == 'vendor' ? 'staff' : claimRole;
+    }
+    if (claims['vendor'] == true || claims['staff'] == true) return 'staff';
     return 'renter';
   }
 
   Future<bool> hasVendorRole(User user) async {
-    return (await getUserRole(user)) == 'vendor';
+    return (await getUserRole(user)) == 'staff';
   }
 
   Future<bool> hasAdminRole(User user) async {

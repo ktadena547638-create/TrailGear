@@ -1,6 +1,8 @@
+// Synchronizes a local stopwatch against Firestore server time for rental countdowns.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+// Estimates current server time using a Firestore timestamp anchor and local stopwatch.
 class ServerClock {
   ServerClock({FirebaseFirestore? firestore, FirebaseAuth? auth})
     : _firestore = firestore ?? FirebaseFirestore.instance,
@@ -11,6 +13,7 @@ class ServerClock {
   DateTime? _serverAnchor;
   Stopwatch? _elapsed;
 
+  // Writes and reads a server timestamp in _clock/{uid} to anchor the local stopwatch.
   Future<void> synchronize() async {
     DateTime resolved = DateTime.now();
     final uid = _auth.currentUser?.uid;
@@ -31,6 +34,7 @@ class ServerClock {
     _elapsed = Stopwatch()..start();
   }
 
+  // Returns the estimated current server time by adding elapsed stopwatch time to the anchor.
   DateTime get now {
     final anchor = _serverAnchor;
     final elapsed = _elapsed;

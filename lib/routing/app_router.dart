@@ -1,3 +1,5 @@
+// Configures GoRouter routes and enforces role-based redirects for renters, vendors, and admins.
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,8 +12,11 @@ import '../providers/user_profile_provider.dart';
 import '../screens/booking_screen.dart';
 import '../screens/cart_screen.dart';
 import '../screens/admin_dashboard_screen.dart';
+import '../screens/complete_profile_screen.dart';
+import '../screens/edit_profile_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/manage_gear_screen.dart';
+import '../screens/profile_screen.dart';
 import '../screens/qr_receipt_screen.dart';
 import '../screens/receipt_inbox_screen.dart';
 import '../screens/renter_dashboard_screen.dart';
@@ -22,34 +27,60 @@ import '../screens/vendor_scanner_screen.dart';
 import '../widgets/admin_return_banner.dart';
 import '../widgets/route_error_screen.dart';
 
+// Provides the app router and refreshes redirects whenever auth or profile state changes.
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final auth = ref.watch(authStateProvider);
   final router = GoRouter(
     initialLocation: '/',
     redirect: (context, state) async {
+      final auth = ref.read(authStateProvider);
       final location = state.matchedLocation;
-      if (auth.isLoading) return location == '/loading' ? null : '/loading';
+      // Show a loading screen while initial auth state is still resolving.
+      if (auth.isLoading && !auth.hasValue) {
+        return location == '/loading' ? null : '/loading';
+      }
       if (auth.hasError) {
         return location == '/auth-error' ? null : '/auth-error';
       }
 
-      final user = auth.value;
+      // Send signed-out users to login while still allowing selfie capture during sign-up.
+      final user = auth.asData?.value ?? FirebaseAuth.instance.currentUser;
       if (user == null) {
         return location == '/login' || location == '/selfie' ? null : '/login';
       }
       if (location == '/selfie') return null;
 
+      final userProfileAsync = ref.read(userProfileProvider);
+      if (userProfileAsync.isLoading && !userProfileAsync.hasValue) {
+        return location == '/loading' ? null : '/loading';
+      }
+      final profileData =
+          userProfileAsync.asData?.value ?? const <String, dynamic>{};
+      // Sign out and block blacklisted or deleted accounts immediately.
+      if (profileData['isBlacklisted'] == true ||
+          profileData['status'] == 'blacklisted' ||
+          profileData['isDeleted'] == true) {
+        await ref.read(authServiceProvider).signOut();
+        return '/login';
+      }
+      // Require new users to finish setting a username before entering dashboards.
+      final username = (profileData['username'] as String?)?.trim() ?? '';
+      if (username.isEmpty) {
+        return location == '/complete-profile' ? null : '/complete-profile';
+      }
+
+      // Route each user to their role-specific home and block cross-role access.
       final authService = ref.read(authServiceProvider);
-      final profileRole =
-          ref.read(userProfileProvider).asData?.value['role'] as String?;
-      final role = (profileRole != null && profileRole.isNotEmpty)
+      final profileRole = profileData['role'] as String?;
+      final rawRole = (profileRole != null && profileRole.isNotEmpty)
           ? profileRole
           : await authService.getUserRole(user);
+      final role = rawRole == 'vendor' ? 'staff' : rawRole;
       final isAdmin = role == 'admin';
-      final isVendor = role == 'vendor';
-      final vendorLocations = {'/vendor', '/vendor/manage', '/vendor/scanner'};
+      final isStaff = role == 'staff';
+      final staffLocations = {'/vendor', '/vendor/manage', '/vendor/scanner'};
       if (isAdmin) {
         if (location == '/login' ||
+            location == '/complete-profile' ||
             location == '/' ||
             location == '/loading' ||
             location == '/auth-error') {
@@ -57,7 +88,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         }
         return null;
       }
-      if (location == '/admin') return isVendor ? '/vendor' : '/renter';
+      if (location == '/admin') return isStaff ? '/vendor' : '/renter';
       final renterLocations = {
         '/renter',
         '/renter/explore',
@@ -65,17 +96,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         '/cart',
         '/pass',
       };
-      if (isVendor) {
+      if (isStaff) {
         if (renterLocations.contains(location) ||
             location == '/login' ||
+            location == '/complete-profile' ||
             location == '/' ||
             location == '/loading' ||
             location == '/auth-error') {
           return '/vendor';
         }
       } else {
-        if (vendorLocations.contains(location) ||
+        if (staffLocations.contains(location) ||
             location == '/login' ||
+            location == '/complete-profile' ||
             location == '/' ||
             location == '/loading' ||
             location == '/auth-error') {
@@ -92,6 +125,21 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             const Scaffold(body: Center(child: CircularProgressIndicator())),
       ),
       GoRoute(path: '/login', builder: (context, state) => const LoginScreen()),
+      GoRoute(
+        path: '/complete-profile',
+        builder: (context, state) => const CompleteProfileScreen(),
+      ),
+      GoRoute(
+        path: '/profile',
+        builder: (context, state) => Scaffold(
+          appBar: AppBar(title: const Text('Profile')),
+          body: const ProfileScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/edit-profile',
+        builder: (context, state) => const EditProfileScreen(),
+      ),
       GoRoute(
         path: '/selfie',
         builder: (context, state) => const SelfieCaptureScreen(),
@@ -122,6 +170,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(path: '/cart', builder: (context, state) => const CartScreen()),
+      // Guards /booking so missing extra data shows an error page instead of crashing.
       GoRoute(
         path: '/booking',
         builder: (context, state) {
@@ -135,6 +184,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           return BookingScreen(gear: gear);
         },
       ),
+      // Supports opening either a single booking pass or a multi-item checkout group.
       GoRoute(
         path: '/pass',
         builder: (context, state) {
@@ -179,6 +229,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  // Re-run route redirects whenever Firebase auth or user profile data updates.
+  ref.listen(authStateProvider, (_, _) => router.refresh());
+  ref.listen(userProfileProvider, (_, _) => router.refresh());
   ref.onDispose(router.dispose);
   return router;
 });

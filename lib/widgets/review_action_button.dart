@@ -1,3 +1,4 @@
+// Button and dialog allowing renters to leave or edit a star rating on returned gear.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +7,7 @@ import '../providers/gear_review_service_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/error_mapper.dart';
 
+// Shows "Rate Gear" or the submitted star rating chip with an edit action.
 class ReviewActionButton extends ConsumerStatefulWidget {
   const ReviewActionButton({required this.booking, super.key});
 
@@ -55,16 +57,77 @@ class _ReviewActionButtonState extends ConsumerState<ReviewActionButton> {
   }
 
   @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
-    onPressed: _busy ? null : _open,
-    icon: _busy
-        ? const SizedBox.square(
-            dimension: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        : const Icon(Icons.star_outline),
-    label: const Text('Review rental'),
-  );
+  Widget build(BuildContext context) {
+    final reviewStream = ref
+        .watch(gearReviewServiceProvider)
+        .watchBookingReview(widget.booking.id);
+    return StreamBuilder<Map<String, dynamic>?>(
+      stream: reviewStream,
+      builder: (context, snapshot) {
+        final existing = snapshot.data;
+        if (existing != null) {
+          final rating = ((existing['rating'] as num?)?.toDouble() ?? 5.0)
+              .clamp(1.0, 5.0);
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              onTap: _busy ? null : _open,
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: kLightGreen,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: kPineGreen.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.star_rounded,
+                      size: 16,
+                      color: kWarningAmber,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '★ ${rating.toStringAsFixed(1)} Reviewed',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: kPineGreen,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SizedBox(
+          height: 44,
+          child: OutlinedButton.icon(
+            onPressed: _busy ? null : _open,
+            style: OutlinedButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: _busy
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.star_outline, size: 18),
+            label: const Text('Review rental'),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _ReviewDialog extends StatefulWidget {
@@ -105,14 +168,22 @@ class _ReviewDialogState extends State<_ReviewDialog> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
+            mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: List.generate(
               5,
               (index) => IconButton(
                 onPressed: () => setState(() => _rating = index + 1),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                visualDensity: VisualDensity.compact,
+                iconSize: 28,
                 icon: Icon(
                   index < _rating ? Icons.star : Icons.star_border,
-                  color: kSafetyOrange,
+                  color: kWarningAmber,
                 ),
               ),
             ),
@@ -122,10 +193,9 @@ class _ReviewDialogState extends State<_ReviewDialog> {
             minLines: 3,
             maxLines: 5,
             maxLength: 1000,
-            decoration: const InputDecoration(labelText: 'Your review'),
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Write a short review'
-                : null,
+            decoration: const InputDecoration(
+              labelText: 'Your review (optional)',
+            ),
           ),
         ],
       ),

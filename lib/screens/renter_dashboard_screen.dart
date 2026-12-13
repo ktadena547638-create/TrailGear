@@ -1,3 +1,4 @@
+// Main renter shell with Explore, My Bookings, and Profile tabs plus active rental alerts.
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,11 +16,13 @@ import '../widgets/active_pass_banner.dart';
 import '../widgets/admin_return_banner.dart';
 import '../widgets/profile_avatar.dart';
 import '../widgets/booking_manage_button.dart';
+import '../widgets/notifications_sheet.dart';
 import '../widgets/rental_countdown.dart';
 import 'profile_screen.dart';
 import 'renter_bookings_screen.dart';
 import 'renter_explore_screen.dart';
 
+// Hosts the renter navigation bar, active pass banner, and rental timer scheduling.
 class RenterDashboardScreen extends ConsumerStatefulWidget {
   const RenterDashboardScreen({super.key});
 
@@ -35,6 +38,7 @@ class _RenterDashboardScreenState extends ConsumerState<RenterDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Sync local reminder notifications whenever the renter's bookings stream updates.
     ref.listen(renterBookingsProvider, (previous, next) {
       next.whenData(_updateRentalAlerts);
     });
@@ -50,13 +54,18 @@ class _RenterDashboardScreenState extends ConsumerState<RenterDashboardScreen> {
         FirebaseAuth.instance.currentUser?.photoURL;
     final bookings = ref.watch(renterBookingsProvider);
     final renterBookings = bookings.asData?.value;
-    final activePass = renterBookings
-        ?.where(
-          (booking) =>
-              booking.status == BookingStatus.paid ||
-              booking.status == BookingStatus.active,
-        )
-        .firstOrNull;
+    // Pick the first active, paid, or awaiting-QR booking for the top quick-access banner.
+    final activePass = renterBookings == null || renterBookings.isEmpty
+        ? null
+        : (renterBookings
+                  .where((b) => b.status == BookingStatus.active)
+                  .firstOrNull ??
+              renterBookings
+                  .where((b) => b.status == BookingStatus.paid)
+                  .firstOrNull ??
+              renterBookings
+                  .where((b) => b.status == BookingStatus.pending)
+                  .firstOrNull);
 
     return Scaffold(
       appBar: AppBar(
@@ -68,6 +77,7 @@ class _RenterDashboardScreenState extends ConsumerState<RenterDashboardScreen> {
           ],
         ),
         actions: [
+          const NotificationsBellButton(),
           if (Env.useSimulatedPayments)
             Consumer(
               builder: (context, ref, _) => IconButton(
@@ -159,6 +169,7 @@ class _RenterDashboardScreenState extends ConsumerState<RenterDashboardScreen> {
     );
   }
 
+  // Schedules or cancels local reminder notifications for active and completed rentals.
   Future<void> _updateRentalAlerts(List<Booking> bookings) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;

@@ -1,7 +1,9 @@
+// Selectable hour chip used on booking and cart screens to pick a rental start time.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../theme/app_colors.dart';
 
+// Renders an hourly pickup time button that disables itself when stock is full.
 class PickupTimeChip extends StatelessWidget {
   const PickupTimeChip({
     required this.hour,

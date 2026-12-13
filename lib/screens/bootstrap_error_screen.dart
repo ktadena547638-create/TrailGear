@@ -1,7 +1,9 @@
+// Fallback screen shown when Firebase fails to initialize on startup.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../theme/app_colors.dart';
 
+// Displays the startup connection error message to the user.
 class BootstrapErrorScreen extends StatelessWidget {
   const BootstrapErrorScreen({required this.error, super.key});
 

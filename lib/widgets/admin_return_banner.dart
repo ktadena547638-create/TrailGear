@@ -1,3 +1,4 @@
+// Banner shown when an admin previews vendor or renter screens, offering a quick return to Admin.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../providers/user_profile_provider.dart';
 import '../theme/app_colors.dart';
 
+// Renders a dark preview bar for admin users and hides itself for all other roles.
 class AdminReturnBanner extends ConsumerWidget {
   const AdminReturnBanner({super.key});
 
@@ -22,7 +24,7 @@ class AdminReturnBanner extends ConsumerWidget {
             children: [
               const Icon(
                 Icons.admin_panel_settings,
-                color: kSafetyOrange,
+                color: kLightGreen,
                 size: 18,
               ),
               const SizedBox(width: 8),
@@ -39,7 +41,7 @@ class AdminReturnBanner extends ConsumerWidget {
               TextButton.icon(
                 onPressed: () => context.go('/admin'),
                 style: TextButton.styleFrom(
-                  foregroundColor: kSafetyOrange,
+                  foregroundColor: kLightGreen,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   minimumSize: const Size(0, 30),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,

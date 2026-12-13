@@ -1,5 +1,7 @@
+// Confirmation dialog shown before retiring a gear listing.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
+// Prompts the admin to confirm marking a gear item as retired and unavailable.
 class DeleteGearDialog extends StatelessWidget {
   const DeleteGearDialog({required this.gearName, super.key});
 

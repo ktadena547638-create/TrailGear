@@ -1,10 +1,13 @@
+// Top banner on the renter dashboard linking to the active or paid QR pass.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:go_router/go_router.dart';
 
 import '../models/booking.dart';
 import '../theme/app_colors.dart';
+import 'rental_countdown.dart';
 import 'status_badge.dart';
 
+// Displays a tappable bar that opens the renter's current QR pass screen.
 class ActivePassBanner extends StatelessWidget {
   const ActivePassBanner({required this.booking, super.key});
 
@@ -33,6 +36,8 @@ class ActivePassBanner extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   StatusBadge(status: booking.status),
+                  if (booking.status == BookingStatus.active)
+                    OverdueTimerBadge(booking: booking, compact: true),
                 ],
               ),
             ),

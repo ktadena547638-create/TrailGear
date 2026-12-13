@@ -1,5 +1,7 @@
+// Configures the Android app build, SDK versions, Java target, and Firebase plugin.
 plugins {
     id("com.android.application")
+    // Loads google-services.json for Firebase on Android.
     id("com.google.gms.google-services")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
@@ -8,38 +10,35 @@ plugins {
 android {
     namespace = "com.example.trailgear_project"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // Pins the Android NDK version used to compile native plugins.
+    ndkVersion = "30.0.16248370"
 
     compileOptions {
+        // Enables Java 8+ API desugaring needed by local notifications.
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        // Sets the unique package ID registered in Firebase and Google Play.
         applicationId = "ph.trailgear.app"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        // Inherits minimum and target Android SDK versions from Flutter.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Uses the debug signing key for local release builds until a release keystore is configured.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
 }
 
+// Targets Java 17 bytecode for Kotlin compilation.
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
@@ -51,5 +50,6 @@ flutter {
 }
 
 dependencies {
+    // Provides backported Java time and stream APIs for older Android versions.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

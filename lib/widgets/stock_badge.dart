@@ -1,7 +1,9 @@
+// Compact pill badge showing remaining stock count for low-inventory alerts.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../theme/app_colors.dart';
 
+// Highlights single-unit stock in red and higher counts in orange.
 class StockBadge extends StatelessWidget {
   const StockBadge({required this.count, super.key});
 

@@ -131,6 +131,9 @@ void main() {
     },
   );
 
+  // Verifies that when a cart item has a paid booking for a future time slot,
+  // Reserve mode disables (greys out) the sold-out pickup time chip while
+  // keeping unbooked slots available.
   testWidgets('cart greys out sold-out pickup time slots', (tester) async {
     const gear = GearItem(
       id: 'gear-1',
@@ -182,11 +185,32 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Hourly'));
+    // Ensure the cart item is in Reserve mode and scrolled into view.
+    final reserveButton = find.text('Reserve');
+    await tester.scrollUntilVisible(
+      reserveButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
 
+    final scheduleSelector = tester.widget<SegmentedButton<String>>(
+      find.byType(SegmentedButton<String>),
+    );
+    if (!scheduleSelector.selected.contains('reserve')) {
+      await tester.tap(reserveButton);
+      await tester.pumpAndSettle();
+    }
+
     // Select tomorrow so all 08:00..18:00 slots are in the future.
-    await tester.tap(find.byIcon(Icons.calendar_month));
+    final calendarButton = find.byIcon(Icons.calendar_month);
+    await tester.scrollUntilVisible(
+      calendarButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(calendarButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('${tomorrow.day}').last);
     await tester.pumpAndSettle();

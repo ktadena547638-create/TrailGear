@@ -1,3 +1,4 @@
+// Interactive OpenStreetMap view of TrailGear hubs, falling back to an offline map in local mode.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -7,6 +8,7 @@ import '../models/hub.dart';
 import '../theme/app_colors.dart';
 import 'offline_hub_map.dart';
 
+// Displays hub pins on a map and reports taps back to the parent filter.
 class HubMap extends StatelessWidget {
   const HubMap({
     required this.hubs,
@@ -31,7 +33,7 @@ class HubMap extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: SizedBox(
-        height: 190,
+        height: 180,
         child: FlutterMap(
           options: const MapOptions(
             initialCenter: LatLng(7.0731, 125.6128),
@@ -95,8 +97,9 @@ class HubMap extends StatelessWidget {
               }).toList(),
             ),
             RichAttributionWidget(
+              popupBackgroundColor: kPureWhite,
               attributions: const [
-                TextSourceAttribution('© OpenStreetMap contributors'),
+                TextSourceAttribution('© OpenStreetMap'),
               ],
             ),
           ],

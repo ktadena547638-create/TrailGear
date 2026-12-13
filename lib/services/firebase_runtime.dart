@@ -1,3 +1,4 @@
+// Initializes Firebase for production mobile, web, or local emulator mode.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -5,7 +6,9 @@ import 'package:flutter/foundation.dart';
 
 import '../config/env.dart';
 
+// Configures Firebase Core, optional local emulators, and offline Firestore caching.
 class FirebaseRuntime {
+  // Starts Firebase with emulator, web, or native Google Services settings.
   static Future<void> initialize() async {
     if (Env.useFirebaseEmulators) {
       if (Env.firebaseProjectId != 'demo-trailgear') {
@@ -58,6 +61,7 @@ class FirebaseRuntime {
       await Firebase.initializeApp();
     }
 
+    // Point Auth and Firestore at local emulator ports when running in local demo mode.
     if (Env.useFirebaseEmulators) {
       FirebaseAuth.instance.useAuthEmulator(
         Env.firebaseEmulatorHost,
@@ -69,6 +73,7 @@ class FirebaseRuntime {
       );
     }
 
+    // Cache Firestore documents locally so the app stays responsive offline.
     FirebaseFirestore.instance.settings = const Settings(
       persistenceEnabled: true,
     );

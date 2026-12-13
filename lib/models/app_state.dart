@@ -1,5 +1,7 @@
+// Holds the current catalog filters, selected hub, and rental duration state.
 import 'package:equatable/equatable.dart';
 
+// Immutable UI filter state shared across renter browse and booking screens.
 class AppState extends Equatable {
   const AppState({
     this.selectedHubId = '',
@@ -17,6 +19,7 @@ class AppState extends Equatable {
   final int rentalHours;
   final DateTime? startAt;
 
+  // Returns an updated copy of the state while optionally clearing the selected gear.
   AppState copyWith({
     String? selectedHubId,
     String? selectedCategory,

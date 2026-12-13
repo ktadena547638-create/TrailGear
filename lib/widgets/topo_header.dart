@@ -1,8 +1,10 @@
+// Green gradient header banner with subtle topographic contour lines.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../theme/app_colors.dart';
 import 'topo_painter.dart';
 
+// Renders a branded section header with a title and optional subtitle.
 class TopoHeader extends StatelessWidget {
   const TopoHeader({
     required this.title,
@@ -17,6 +19,7 @@ class TopoHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
+    width: double.infinity,
     height: height,
     decoration: const BoxDecoration(
       gradient: LinearGradient(

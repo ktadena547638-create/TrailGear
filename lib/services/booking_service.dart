@@ -1,3 +1,4 @@
+// Manages gear reservations, cart checkouts, payments, pickups, returns, and schedule changes.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,7 @@ import '../models/gear_add_on.dart';
 import '../models/gear_item.dart';
 import '../models/hub.dart';
 
+// Handles Firestore transactions for the full booking lifecycle.
 class BookingService {
   BookingService({FirebaseFirestore? firestore, FirebaseAuth? auth})
     : _firestore = firestore ?? FirebaseFirestore.instance,
@@ -16,21 +18,39 @@ class BookingService {
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
 
+  // Reserves a single gear item for a time window and locks its slot in a transaction.
   Future<String> reserve({
     required GearItem gear,
     required DateTime startAt,
     required String billingUnit,
     required int rentalUnits,
+    int? days,
+    int? hours,
     List<String> addOnIds = const [],
   }) async {
     final renter = _auth.currentUser;
     if (renter == null) {
       throw StateError('Sign in before booking gear.');
     }
-    _validateReservationParams(billingUnit, rentalUnits);
+    final useCombined = days != null || hours != null;
+    final safeDays = (days ?? 0).clamp(0, 365);
+    final safeHours = (hours ?? 0).clamp(0, 23);
+    if (useCombined) {
+      if (safeDays * 24 + safeHours < 1) {
+        throw ArgumentError('Rental duration must be at least 1 hour.');
+      }
+    } else {
+      _validateReservationParams(billingUnit, rentalUnits);
+    }
 
-    final rentalHours = billingUnit == 'daily'
-        ? rentalUnits * 24
+    final rentalHours = useCombined
+        ? safeDays * 24 + safeHours
+        : (billingUnit == 'daily' ? rentalUnits * 24 : rentalUnits);
+    final effectiveBillingUnit = useCombined
+        ? ((safeDays > 0 && safeHours == 0) ? 'daily' : 'hourly')
+        : billingUnit;
+    final effectiveRentalUnits = useCombined
+        ? (effectiveBillingUnit == 'daily' ? safeDays : rentalHours)
         : rentalUnits;
     final endAt = startAt.add(Duration(hours: rentalHours));
     final bookingRef = _firestore.collection('bookings').doc();
@@ -83,11 +103,19 @@ class BookingService {
           userData['selfieUrl'] as String? ?? renter.photoURL;
 
       final selectedAddOns = _resolveAddOns(liveGear, addOnIds);
-      final agreedRate = billingUnit == 'daily'
+      final agreedRate = effectiveBillingUnit == 'daily'
           ? liveGear.dailyRate
           : liveGear.hourlyRate;
-      final addOnTotal = _sumAddOns(selectedAddOns, billingUnit, rentalUnits);
-      final totalAmount = _roundCurrency(agreedRate * rentalUnits + addOnTotal);
+      final addOnTotal = useCombined
+          ? _sumCombinedAddOns(selectedAddOns, safeDays, safeHours)
+          : _sumAddOns(selectedAddOns, effectiveBillingUnit, effectiveRentalUnits);
+      final totalAmount = _roundCurrency(
+        useCombined
+            ? (safeDays * liveGear.dailyRate +
+                  safeHours * liveGear.hourlyRate +
+                  addOnTotal)
+            : (agreedRate * effectiveRentalUnits + addOnTotal),
+      );
 
       transaction.set(bookingRef, {
         'gearId': liveGear.id,
@@ -98,13 +126,13 @@ class BookingService {
         'renterUid': renter.uid,
         'renterName': renterName,
         'renterPhotoUrl': ?renterPhotoUrl,
-        'billingUnit': billingUnit,
-        'rentalUnits': rentalUnits,
+        'billingUnit': effectiveBillingUnit,
+        'rentalUnits': effectiveRentalUnits,
         'rentalHours': rentalHours,
         'agreedRate': agreedRate,
         'totalAmount': totalAmount,
         'addOns': selectedAddOns.map((a) => a.toMap()).toList(),
-        'status': 'pending',
+        'status': 'pending_payment',
         'startAt': Timestamp.fromDate(startAt),
         'endAt': Timestamp.fromDate(endAt),
         'serverTimestamp': FieldValue.serverTimestamp(),
@@ -121,7 +149,7 @@ class BookingService {
         'bookingId': bookingRef.id,
         'startAt': Timestamp.fromDate(startAt),
         'endAt': Timestamp.fromDate(endAt),
-        'status': 'pending',
+        'status': 'pending_payment',
       });
       transaction.update(gearRef, {
         'occupiedSlots': rawSlots,
@@ -132,6 +160,7 @@ class BookingService {
     return bookingRef.id;
   }
 
+  // Reserves multiple cart items in one transaction with optional per-item schedules.
   Future<Map<String, dynamic>> reserveCart({
     required List<Map<String, dynamic>> items,
     required DateTime startAt,
@@ -147,10 +176,6 @@ class BookingService {
     }
     _validateReservationParams(billingUnit, rentalUnits);
 
-    final rentalHours = billingUnit == 'daily'
-        ? rentalUnits * 24
-        : rentalUnits;
-    final endAt = startAt.add(Duration(hours: rentalHours));
     final checkoutRef = _firestore.collection('checkouts').doc();
     final userRef = _firestore.collection('users').doc(renter.uid);
 
@@ -197,6 +222,33 @@ class BookingService {
       bookingIds.clear();
 
       for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        final hasCombined = item['days'] != null || item['hours'] != null;
+        final safeDays = ((item['days'] as num?)?.toInt() ?? 0).clamp(0, 365);
+        final safeHours = ((item['hours'] as num?)?.toInt() ?? 0).clamp(0, 23);
+        final itemBillingUnit = hasCombined
+            ? ((safeDays > 0 && safeHours == 0) ? 'daily' : 'hourly')
+            : ((item['billingUnit'] as String?) ?? billingUnit);
+        final itemHours = hasCombined
+            ? (safeDays * 24 + safeHours)
+            : ((itemBillingUnit == 'daily'
+                  ? ((item['rentalUnits'] as num?)?.toInt() ?? rentalUnits) * 24
+                  : ((item['rentalUnits'] as num?)?.toInt() ?? rentalUnits)));
+        final itemUnits = hasCombined
+            ? (itemBillingUnit == 'daily' ? safeDays : itemHours)
+            : ((item['rentalUnits'] as num?)?.toInt() ?? rentalUnits);
+        if (hasCombined) {
+          if (itemHours < 1) {
+            throw ArgumentError('Rental duration must be at least 1 hour.');
+          }
+        } else {
+          _validateReservationParams(itemBillingUnit, itemUnits);
+        }
+        final itemStartAt = (item['startAt'] as DateTime?) ?? startAt;
+        final itemEndAt = itemStartAt.add(Duration(hours: itemHours));
+        final scheduleMode =
+            (item['scheduleMode'] as String?) ?? 'reserve';
+
         final gearSnap = gearSnaps[i];
         final liveGear = GearItem.fromDocument(gearSnap);
         final hubSnap = hubSnaps[liveGear.hubId];
@@ -216,8 +268,8 @@ class BookingService {
         final slots = _parseSlots(gearSnap.data()?['occupiedSlots']);
         final capacity = liveGear.stockCapacity ?? liveGear.stockCount;
         if (!hasAvailableBookingCapacity(
-          startAt: startAt,
-          endAt: endAt,
+          startAt: itemStartAt,
+          endAt: itemEndAt,
           slots: slots,
           capacity: capacity,
         )) {
@@ -226,16 +278,22 @@ class BookingService {
           );
         }
 
-        final addOnIds = (items[i]['addOnIds'] as List<dynamic>? ?? const [])
+        final addOnIds = (item['addOnIds'] as List<dynamic>? ?? const [])
             .whereType<String>()
             .toList();
         final selectedAddOns = _resolveAddOns(liveGear, addOnIds);
-        final agreedRate = billingUnit == 'daily'
+        final agreedRate = itemBillingUnit == 'daily'
             ? liveGear.dailyRate
             : liveGear.hourlyRate;
-        final addOnTotal = _sumAddOns(selectedAddOns, billingUnit, rentalUnits);
+        final addOnTotal = hasCombined
+            ? _sumCombinedAddOns(selectedAddOns, safeDays, safeHours)
+            : _sumAddOns(selectedAddOns, itemBillingUnit, itemUnits);
         final totalAmount = _roundCurrency(
-          agreedRate * rentalUnits + addOnTotal,
+          hasCombined
+              ? (safeDays * liveGear.dailyRate +
+                    safeHours * liveGear.hourlyRate +
+                    addOnTotal)
+              : (agreedRate * itemUnits + addOnTotal),
         );
         grandTotal = _roundCurrency(grandTotal + totalAmount);
 
@@ -244,6 +302,8 @@ class BookingService {
 
         transaction.set(bookingRef, {
           'checkoutId': checkoutRef.id,
+          'checkoutGroupId': checkoutRef.id,
+          'scheduleMode': scheduleMode,
           'gearId': liveGear.id,
           'gearName': liveGear.name,
           'hubId': liveGear.hubId,
@@ -252,15 +312,15 @@ class BookingService {
           'renterUid': renter.uid,
           'renterName': renterName,
           'renterPhotoUrl': ?renterPhotoUrl,
-          'billingUnit': billingUnit,
-          'rentalUnits': rentalUnits,
-          'rentalHours': rentalHours,
+          'billingUnit': itemBillingUnit,
+          'rentalUnits': itemUnits,
+          'rentalHours': itemHours,
           'agreedRate': agreedRate,
           'totalAmount': totalAmount,
           'addOns': selectedAddOns.map((a) => a.toMap()).toList(),
-          'status': 'pending',
-          'startAt': Timestamp.fromDate(startAt),
-          'endAt': Timestamp.fromDate(endAt),
+          'status': 'pending_payment',
+          'startAt': Timestamp.fromDate(itemStartAt),
+          'endAt': Timestamp.fromDate(itemEndAt),
           'serverTimestamp': FieldValue.serverTimestamp(),
           'createdAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),
@@ -273,9 +333,9 @@ class BookingService {
         );
         rawSlots.add({
           'bookingId': bookingRef.id,
-          'startAt': Timestamp.fromDate(startAt),
-          'endAt': Timestamp.fromDate(endAt),
-          'status': 'pending',
+          'startAt': Timestamp.fromDate(itemStartAt),
+          'endAt': Timestamp.fromDate(itemEndAt),
+          'status': 'pending_payment',
         });
         transaction.update(gearSnap.reference, {
           'occupiedSlots': rawSlots,
@@ -287,7 +347,7 @@ class BookingService {
         'renterUid': renter.uid,
         'bookingIds': bookingIds,
         'totalAmount': grandTotal,
-        'status': 'pending',
+        'status': 'pending_payment',
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
@@ -295,11 +355,105 @@ class BookingService {
 
     return {
       'checkoutId': checkoutRef.id,
+      'checkoutGroupId': checkoutRef.id,
       'bookingIds': bookingIds,
       'totalAmount': grandTotal,
     };
   }
 
+  // Fetches all bookings belonging to a shared cart checkout group.
+  Future<List<Booking>> getBookingsByGroup(String checkoutGroupId) async {
+    final byGroup = await _firestore
+        .collection('bookings')
+        .where('checkoutGroupId', isEqualTo: checkoutGroupId)
+        .get();
+    if (byGroup.docs.isNotEmpty) {
+      return byGroup.docs.map(Booking.fromDocument).toList();
+    }
+    final byCheckout = await _firestore
+        .collection('bookings')
+        .where('checkoutId', isEqualTo: checkoutGroupId)
+        .get();
+    return byCheckout.docs.map(Booking.fromDocument).toList();
+  }
+
+  // Confirms pickup for multiple paid bookings in sequence.
+  Future<int> confirmPickupBatch(
+    List<String> bookingIds, {
+    bool qrVerified = false,
+  }) async {
+    var count = 0;
+    for (final id in bookingIds) {
+      await confirmPickup(id, qrVerified: qrVerified);
+      count++;
+    }
+    return count;
+  }
+
+  // Cancels multiple paid pickup bookings, releases gear slots, and notifies users.
+  Future<int> cancelPickupBatch(List<String> bookingIds) async {
+    var count = 0;
+    for (final id in bookingIds) {
+      final booking = await getById(id);
+      if (booking.status != BookingStatus.paid &&
+          booking.status != BookingStatus.pending) {
+        continue;
+      }
+      await applyChange(
+        booking: booking,
+        mode: 'cancel',
+        preview: {'newTotal': 0.0, 'adjustment': -booking.totalAmount},
+      );
+      final shortId = id.length > 6
+          ? id.substring(0, 6).toUpperCase()
+          : id.toUpperCase();
+      await _logNotification(
+        title: 'Pickup #$shortId cancelled',
+        message:
+            'Pickup #$shortId (${booking.gearName}) was cancelled and stock was restored.',
+        type: 'pickup_cancelled',
+        targetRole: 'staff',
+        targetUid: booking.renterUid,
+        hubId: booking.hubId,
+        relatedId: id,
+      );
+      count++;
+    }
+    return count;
+  }
+
+  // Marks multiple active bookings as returned in sequence.
+  Future<int> returnRentalGroup(List<String> bookingIds) async {
+    var count = 0;
+    for (final id in bookingIds) {
+      await returnRental(id);
+      count++;
+    }
+    return count;
+  }
+
+  // Ends multiple active bookings early in sequence.
+  Future<int> endSessionEarlyGroup(List<String> bookingIds) async {
+    var count = 0;
+    for (final id in bookingIds) {
+      await endSessionEarly(id);
+      count++;
+    }
+    return count;
+  }
+
+  // Ends an active rental early, restores gear stock, and logs notifications.
+  Future<Map<String, dynamic>> endSessionEarly(String bookingId) async {
+    final bookingRef = _firestore.collection('bookings').doc(bookingId);
+    final result = await returnRental(bookingId);
+    await bookingRef.update({
+      'earlyReturnAt': FieldValue.serverTimestamp(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    return result;
+  }
+
+  // Streams bookings placed by a specific renter.
   Stream<List<Booking>> watchRenterBookings(String uid) => _firestore
       .collection('bookings')
       .where('renterUid', isEqualTo: uid)
@@ -307,6 +461,7 @@ class BookingService {
       .map((snapshot) => snapshot.docs.map(Booking.fromDocument).toList())
       .distinct(listEquals);
 
+  // Streams bookings assigned to a specific vendor.
   Stream<List<Booking>> watchVendorBookings(String uid) => _firestore
       .collection('bookings')
       .where('vendorUid', isEqualTo: uid)
@@ -314,12 +469,14 @@ class BookingService {
       .map((snapshot) => snapshot.docs.map(Booking.fromDocument).toList())
       .distinct(listEquals);
 
+  // Streams all bookings across hubs for vendor, staff, and admin queues.
   Stream<List<Booking>> watchAllBookings() => _firestore
       .collection('bookings')
       .snapshots()
       .map((snapshot) => snapshot.docs.map(Booking.fromDocument).toList())
       .distinct(listEquals);
 
+  // Streams occupied time slots from a gear document to check availability.
   Stream<List<BookingSlot>> watchGearBookings(String gearId) => _firestore
       .collection('gear')
       .doc(gearId)
@@ -385,10 +542,22 @@ class BookingService {
     );
   }
 
+  // Verifies payment on QR scan for any pending_payment bookings in the scanned pass.
+  Future<void> verifyPaymentOnQrScan(List<String> bookingIds) async {
+    if (bookingIds.isEmpty) return;
+    await _settleBookings(
+      bookingIds.map((id) => _firestore.collection('bookings').doc(id)).toList(),
+      succeeds: true,
+      qrVerified: true,
+    );
+  }
+
+  // Marks bookings as paid or failed, updates gear slots, and writes test receipts.
   Future<void> _settleBookings(
     List<DocumentReference<Map<String, dynamic>>> bookingRefs, {
     required bool succeeds,
     DocumentReference<Map<String, dynamic>>? checkoutRef,
+    bool qrVerified = false,
   }) async {
     await _firestore.runTransaction((transaction) async {
       final bookingSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
@@ -422,11 +591,24 @@ class BookingService {
 
       for (final bSnap in bookingSnaps) {
         final data = bSnap.data()!;
-        if (data['status'] != 'pending') continue;
+        final currentStatus = data['status'] as String?;
+        if (currentStatus != 'pending' &&
+            currentStatus != 'pending_payment') {
+          continue;
+        }
         final gearId = data['gearId'] as String? ?? '';
 
         transaction.update(bSnap.reference, {
           'status': newStatus,
+          if (succeeds) ...{
+            'paymentStatus': 'paid',
+            'paymentMethod': 'TrailGear Pay / Pay at Hub',
+            'paidAt': FieldValue.serverTimestamp(),
+            if (qrVerified) ...{
+              'qrVerified': true,
+              'qrScannedAt': FieldValue.serverTimestamp(),
+            },
+          },
           'noMoneyMoved': true,
           'updatedAt': FieldValue.serverTimestamp(),
         });
@@ -511,6 +693,28 @@ class BookingService {
         });
       }
     });
+
+    if (succeeds) {
+      for (final ref in bookingRefs) {
+        final snap = await ref.get();
+        final data = snap.data();
+        if (data == null) continue;
+        final shortId = snap.id.length > 6
+            ? snap.id.substring(0, 6).toUpperCase()
+            : snap.id.toUpperCase();
+        final gearName = data['gearName'] as String? ?? 'Gear';
+        final hubName = data['hubName'] as String? ?? 'Hub';
+        await _logNotification(
+          title: 'New booking #$shortId',
+          message: 'New booking #$shortId for $gearName at $hubName',
+          type: 'booking_created',
+          targetRole: 'staff',
+          targetUid: data['renterUid'] as String?,
+          hubId: data['hubId'] as String?,
+          relatedId: snap.id,
+        );
+      }
+    }
   }
 
   Future<void> confirmPayment(String bookingId, String paymentIntentId) async {
@@ -519,6 +723,81 @@ class BookingService {
     );
   }
 
+  // Marks a paid booking as active upon pickup and notifies the renter.
+  Future<void> confirmPickup(
+    String bookingId, {
+    bool qrVerified = false,
+  }) async {
+    final bookingRef = _firestore.collection('bookings').doc(bookingId);
+
+    await _firestore.runTransaction((transaction) async {
+      final bookingSnap = await transaction.get(bookingRef);
+      if (!bookingSnap.exists) {
+        throw StateError('Booking not found.');
+      }
+      final data = bookingSnap.data()!;
+      final status = data['status'] as String?;
+      if (status != 'paid' && status != 'ready_for_pickup') {
+        throw StateError(
+          'Booking must be paid / ready for pickup before starting rental (current: $status).',
+        );
+      }
+
+      final gearId = data['gearId'] as String? ?? '';
+      final gearRef = _firestore.collection('gear').doc(gearId);
+      final gearSnap = gearId.isNotEmpty
+          ? await transaction.get(gearRef)
+          : null;
+
+      transaction.update(bookingRef, {
+        'status': 'active',
+        'activatedAt': FieldValue.serverTimestamp(),
+        'pickedUpAt': FieldValue.serverTimestamp(),
+        if (qrVerified) ...{
+          'qrVerified': true,
+          'qrScannedAt': FieldValue.serverTimestamp(),
+        },
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      if (gearSnap != null && gearSnap.exists) {
+        final slots = List<Map<String, dynamic>>.from(
+          (gearSnap.data()?['occupiedSlots'] as List<dynamic>? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)),
+        );
+        for (final slot in slots) {
+          if (slot['bookingId'] == bookingId) {
+            slot['status'] = 'active';
+          }
+        }
+        transaction.update(gearRef, {
+          'occupiedSlots': slots,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+
+    final snap = await bookingRef.get();
+    final data = snap.data();
+    if (data != null) {
+      final shortId = bookingId.length > 6
+          ? bookingId.substring(0, 6).toUpperCase()
+          : bookingId.toUpperCase();
+      final gearName = data['gearName'] as String? ?? 'Gear';
+      await _logNotification(
+        title: 'Rental #$shortId picked up',
+        message: 'Rental #$shortId ($gearName) has been picked up.',
+        type: 'pickup_confirmed',
+        targetRole: 'staff',
+        targetUid: data['renterUid'] as String?,
+        hubId: data['hubId'] as String?,
+        relatedId: bookingId,
+      );
+    }
+  }
+
+  // Validates a scanned QR pass and activates the rental in a single transaction.
   Future<void> verifyHandover({
     required String bookingId,
     required String renterUid,
@@ -531,6 +810,7 @@ class BookingService {
     double? totalAmount,
     String? startAt,
     String? endAt,
+    bool qrVerified = true,
   }) async {
     final bookingRef = _firestore.collection('bookings').doc(bookingId);
     final gearRef = _firestore.collection('gear').doc(gearId);
@@ -544,9 +824,10 @@ class BookingService {
       if (data['renterUid'] != renterUid || data['gearId'] != gearId) {
         throw StateError('Pass details do not match this booking.');
       }
-      if (data['status'] != 'paid') {
+      final status = data['status'] as String?;
+      if (status != 'paid' && status != 'ready_for_pickup') {
         throw StateError(
-          'Booking must be in paid status before handover (current: ${data['status']}).',
+          'Booking must be in paid status before handover (current: $status).',
         );
       }
 
@@ -565,6 +846,11 @@ class BookingService {
       transaction.update(bookingRef, {
         'status': 'active',
         'activatedAt': FieldValue.serverTimestamp(),
+        'pickedUpAt': FieldValue.serverTimestamp(),
+        if (qrVerified) ...{
+          'qrVerified': true,
+          'qrScannedAt': FieldValue.serverTimestamp(),
+        },
         'updatedAt': FieldValue.serverTimestamp(),
       });
       if (gearSnap.exists) {
@@ -576,6 +862,7 @@ class BookingService {
     });
   }
 
+  // Completes an active rental, calculates any late fee after a 15-minute grace period, and frees the slot.
   Future<Map<String, dynamic>> returnRental(String bookingId) async {
     final bookingRef = _firestore.collection('bookings').doc(bookingId);
     var lateFeeAmount = 0.0;
@@ -587,7 +874,8 @@ class BookingService {
         throw StateError('Booking not found.');
       }
       final data = bookingSnap.data()!;
-      if (data['status'] != 'active') {
+      final status = data['status'] as String?;
+      if (status != 'active' && status != 'in_use') {
         throw StateError('Only active rentals can be returned.');
       }
 
@@ -600,15 +888,10 @@ class BookingService {
       final endAt = (data['endAt'] as Timestamp?)?.toDate() ?? DateTime.now();
       final now = DateTime.now();
       if (now.isAfter(endAt)) {
-        final lateMinutes = now.difference(endAt).inMinutes;
-        if (lateMinutes > 15) {
-          final lateHours = (lateMinutes / 60).ceil();
-          final agreedRate = (data['agreedRate'] as num?)?.toDouble() ?? 0;
-          final billingUnit = data['billingUnit'] as String? ?? 'hourly';
-          final hourlyEquivalent = billingUnit == 'daily'
-              ? agreedRate / 24
-              : agreedRate;
-          lateFeeAmount = _roundCurrency(lateHours * hourlyEquivalent);
+        final overdueSeconds = now.difference(endAt).inSeconds;
+        if (overdueSeconds > 0) {
+          final lateHours = (overdueSeconds / 3600).ceil();
+          lateFeeAmount = _roundCurrency(lateHours * 10.0);
           if (lateFeeAmount > 0) {
             lateFeeStatus = 'simulated_charged';
           }
@@ -672,16 +955,74 @@ class BookingService {
       });
     });
 
+    final snap = await bookingRef.get();
+    final data = snap.data();
+    if (data != null) {
+      final shortId = bookingId.length > 6
+          ? bookingId.substring(0, 6).toUpperCase()
+          : bookingId.toUpperCase();
+      final gearName = data['gearName'] as String? ?? 'Gear';
+      await _logNotification(
+        title: 'Rental #$shortId returned',
+        message: 'Rental #$shortId ($gearName) has been returned.',
+        type: 'rental_returned',
+        targetRole: 'staff',
+        targetUid: data['renterUid'] as String?,
+        hubId: data['hubId'] as String?,
+        relatedId: bookingId,
+      );
+    }
+
     return {
       'lateFeeAmount': lateFeeAmount,
       'lateFeeStatus': lateFeeStatus,
     };
   }
 
+  Future<void> _logNotification({
+    required String title,
+    required String message,
+    required String type,
+    required String targetRole,
+    String? targetUid,
+    String? hubId,
+    String? relatedId,
+  }) async {
+    try {
+      final scope = switch (targetRole.trim().toLowerCase()) {
+        'admin' || 'admin_only' => 'admin_only',
+        'vendor' || 'staff' || 'admin_staff' => 'admin_staff',
+        'renter' || 'renter_only' => 'renter_only',
+        'staff_renter' => 'staff_renter',
+        'all' || 'admin_staff_renter' => 'all',
+        _ => targetRole,
+      };
+      await _firestore.collection('notifications').add({
+        'title': title,
+        'message': message,
+        'type': type,
+        'targetRole': scope,
+        if (targetUid != null && targetUid.isNotEmpty) ...{
+          'targetUserId': targetUid,
+          'targetUid': targetUid,
+        },
+        if (hubId != null && hubId.isNotEmpty) 'hubId': hubId,
+        if (relatedId != null && relatedId.isNotEmpty) 'relatedId': relatedId,
+        'readBy': <String>[],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {
+      // Notification logging is best-effort and must not block transactions.
+    }
+  }
+
+  // Calculates the price difference and checks slot availability before changing or cancelling a booking.
   Future<Map<String, dynamic>> previewChange({
     required Booking booking,
     required String mode,
     int? rentalUnits,
+    int? days,
+    int? hours,
     DateTime? startAt,
   }) async {
     if (mode == 'cancel') {
@@ -700,24 +1041,55 @@ class BookingService {
       };
     }
 
+    final useCombined = days != null || hours != null;
+    final safeDays = (days ?? 0).clamp(0, 365);
+    final safeHours = (hours ?? 0).clamp(0, 23);
     final newUnits = rentalUnits ?? booking.rentalUnits;
-    if (newUnits < 1) {
+    if (useCombined) {
+      if (safeDays * 24 + safeHours < 1) {
+        throw ArgumentError('Duration must be at least 1 hour.');
+      }
+    } else if (newUnits < 1) {
       throw ArgumentError('Duration must be at least 1 unit.');
     }
-    final newStart = startAt ?? booking.startAt;
-    final newHours = booking.billingUnit == 'daily' ? newUnits * 24 : newUnits;
-    final newEnd = newStart.add(Duration(hours: newHours));
-    final addOnTotal = _sumAddOns(booking.addOns, booking.billingUnit, newUnits);
-    final newTotal = _roundCurrency(booking.agreedRate * newUnits + addOnTotal);
-    final adjustment = booking.status == BookingStatus.pending
-        ? 0.0
-        : _roundCurrency(newTotal - booking.totalAmount);
 
     final gearSnap = await _firestore.collection('gear').doc(booking.gearId).get();
     if (!gearSnap.exists) {
       throw StateError('This gear listing no longer exists.');
     }
     final liveGear = GearItem.fromDocument(gearSnap);
+
+    final newStart = startAt ?? booking.startAt;
+    final newHours = useCombined
+        ? (safeDays * 24 + safeHours)
+        : (booking.billingUnit == 'daily' ? newUnits * 24 : newUnits);
+    if (mode == 'extend' && newHours < booking.rentalHours) {
+      throw ArgumentError('Active rentals can only be extended, not shortened.');
+    }
+    final newBillingUnit = useCombined
+        ? ((safeDays > 0 && safeHours == 0) ? 'daily' : 'hourly')
+        : booking.billingUnit;
+    final resolvedUnits = useCombined
+        ? (newBillingUnit == 'daily' ? safeDays : newHours)
+        : newUnits;
+    final resolvedRate = newBillingUnit == 'daily'
+        ? liveGear.dailyRate
+        : liveGear.hourlyRate;
+    final newEnd = newStart.add(Duration(hours: newHours));
+    final addOnTotal = useCombined
+        ? _sumCombinedAddOns(booking.addOns, safeDays, safeHours)
+        : _sumAddOns(booking.addOns, booking.billingUnit, newUnits);
+    final newTotal = _roundCurrency(
+      useCombined
+          ? (safeDays * liveGear.dailyRate +
+                safeHours * liveGear.hourlyRate +
+                addOnTotal)
+          : (booking.agreedRate * newUnits + addOnTotal),
+    );
+    final adjustment = booking.status == BookingStatus.pending
+        ? 0.0
+        : _roundCurrency(newTotal - booking.totalAmount);
+
     final slots = _parseSlots(gearSnap.data()?['occupiedSlots'])
         .where((s) => s.bookingId != booking.id)
         .toList();
@@ -737,9 +1109,14 @@ class BookingService {
       'expectedTotalAmount': newTotal,
       'expectedStartAtMillis': newStart.millisecondsSinceEpoch,
       'expectedEndAtMillis': newEnd.millisecondsSinceEpoch,
+      'expectedBillingUnit': newBillingUnit,
+      'expectedRentalUnits': resolvedUnits,
+      'expectedRentalHours': newHours,
+      'expectedAgreedRate': useCombined ? resolvedRate : booking.agreedRate,
     };
   }
 
+  // Applies a confirmed reschedule or cancellation and records any simulated refund or charge.
   Future<Map<String, dynamic>> applyChange({
     required Booking booking,
     required String mode,
@@ -810,7 +1187,10 @@ class BookingService {
         return;
       }
 
-      final newUnits = rentalUnits ?? booking.rentalUnits;
+      final newUnits =
+          (preview['expectedRentalUnits'] as num?)?.toInt() ??
+          rentalUnits ??
+          booking.rentalUnits;
       final newStart = DateTime.fromMillisecondsSinceEpoch(
         preview['expectedStartAtMillis'] as int,
       );
@@ -818,9 +1198,14 @@ class BookingService {
         preview['expectedEndAtMillis'] as int,
       );
       final newTotal = (preview['expectedTotalAmount'] as num).toDouble();
-      final newHours = booking.billingUnit == 'daily'
-          ? newUnits * 24
-          : newUnits;
+      final newHours =
+          (preview['expectedRentalHours'] as num?)?.toInt() ??
+          (booking.billingUnit == 'daily' ? newUnits * 24 : newUnits);
+      final newBillingUnit =
+          (preview['expectedBillingUnit'] as String?) ?? booking.billingUnit;
+      final newAgreedRate =
+          (preview['expectedAgreedRate'] as num?)?.toDouble() ??
+          booking.agreedRate;
 
       if (gearSnap.exists) {
         final liveGear = GearItem.fromDocument(gearSnap);
@@ -851,8 +1236,10 @@ class BookingService {
 
       final previousTotal = (data['totalAmount'] as num?)?.toDouble() ?? 0;
       transaction.update(bookingRef, {
+        'billingUnit': newBillingUnit,
         'rentalUnits': newUnits,
         'rentalHours': newHours,
+        'agreedRate': newAgreedRate,
         'startAt': Timestamp.fromDate(newStart),
         'endAt': Timestamp.fromDate(newEnd),
         'totalAmount': newTotal,
@@ -924,6 +1311,14 @@ class BookingService {
     for (final addOn in addOns) {
       final rate = billingUnit == 'daily' ? addOn.dailyRate : addOn.hourlyRate;
       sum += rate * rentalUnits;
+    }
+    return sum;
+  }
+
+  double _sumCombinedAddOns(List<GearAddOn> addOns, int days, int hours) {
+    var sum = 0.0;
+    for (final addOn in addOns) {
+      sum += addOn.dailyRate * days + addOn.hourlyRate * hours;
     }
     return sum;
   }

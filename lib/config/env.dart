@@ -1,6 +1,8 @@
+// Reads compile-time environment flags for Firebase, Stripe, and local emulators.
 class Env {
   const Env._();
 
+  // Firebase project settings passed via --dart-define at build time.
   static const firebaseApiKey = String.fromEnvironment('FIREBASE_API_KEY');
   static const firebaseAppId = String.fromEnvironment('FIREBASE_APP_ID');
   static const firebaseMessagingSenderId = String.fromEnvironment(
@@ -15,13 +17,25 @@ class Env {
   static const firebaseStorageBucket = String.fromEnvironment(
     'FIREBASE_STORAGE_BUCKET',
   );
+  // Stripe publishable key for live card payments.
   static const stripePublishableKey = String.fromEnvironment(
     'STRIPE_PUBLISHABLE_KEY',
   );
+  // Cloudinary cloud name and unsigned upload preset for profile and gear photos.
+  static const cloudinaryCloudName = String.fromEnvironment(
+    'CLOUDINARY_CLOUD_NAME',
+    defaultValue: 'nysm8vph',
+  );
+  static const cloudinaryUploadPreset = String.fromEnvironment(
+    'CLOUDINARY_UPLOAD_PRESET',
+    defaultValue: 'trailgear_unsigned',
+  );
+  // Enables mock payments by default unless disabled for live Stripe testing.
   static const simulatePayments = bool.fromEnvironment(
     'SIMULATE_PAYMENTS',
     defaultValue: true,
   );
+  // Switches Firebase services to local emulators when true.
   static const useFirebaseEmulators = bool.fromEnvironment(
     'FIREBASE_USE_EMULATORS',
     defaultValue: false,
@@ -31,7 +45,9 @@ class Env {
     defaultValue: 'localhost',
   );
   static const isLocalMode = useFirebaseEmulators;
+  // Always simulate payments when running against local emulators.
   static const useSimulatedPayments = simulatePayments || useFirebaseEmulators;
+  // Default ports for local Firebase emulators.
   static const authEmulatorPort = int.fromEnvironment(
     'FIREBASE_AUTH_EMULATOR_PORT',
     defaultValue: 9099,

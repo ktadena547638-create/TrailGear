@@ -1,20 +1,24 @@
+// Reads, creates, updates, and retires gear listings in Firestore.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/gear_item.dart';
 
+// Manages Firestore CRUD operations for the gear inventory collection.
 class GearService {
   GearService({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
+  // Streams all gear listings in real time for renters, vendors, and admins.
   Stream<List<GearItem>> watchGear() => _firestore
       .collection('gear')
       .snapshots()
       .map((snapshot) => snapshot.docs.map(GearItem.fromDocument).toList())
       .distinct(listEquals);
 
+  // Creates a new gear listing or updates an existing one with an optimistic stock check.
   Future<void> save(
     GearItem gear, {
     String? id,
@@ -48,6 +52,7 @@ class GearService {
             (current['stockCapacity'] as num?)?.toInt() ??
             rawStock + occupiedCount;
         final requestedStock = gear.stockCount;
+        // Guard against overwriting concurrent stock edits made by another admin.
         if (expectedStockCount != null &&
             currentStock != expectedStockCount &&
             requestedStock != expectedStockCount) {
@@ -63,6 +68,7 @@ class GearService {
     }
   }
 
+  // Retires a gear item instead of deleting it, blocked if any booking is still open.
   Future<void> delete(String id) async {
     final activeBookings = await _firestore
         .collection('bookings')
@@ -79,6 +85,33 @@ class GearService {
       'condition': 'retired',
       'rentable': false,
       'paused': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Updates only condition and availability fields (used by Staff roles).
+  Future<void> updateConditionAndAvailability({
+    required String id,
+    required String condition,
+    required String conditionNotes,
+    required bool underRepair,
+    required bool paused,
+    required bool rentable,
+  }) async {
+    final isUnavailableCondition =
+        condition == 'damaged' ||
+        condition == 'under_repair' ||
+        condition == 'retired' ||
+        underRepair;
+    final effectiveRentable = !isUnavailableCondition && !paused && rentable;
+    await _firestore.collection('gear').doc(id).update({
+      'condition': condition,
+      'conditionNotes': conditionNotes.trim(),
+      'underRepair': underRepair || condition == 'under_repair',
+      'paused': paused,
+      'rentable': effectiveRentable,
+      'isAvailable': effectiveRentable,
+      'isPaused': paused,
       'updatedAt': FieldValue.serverTimestamp(),
     });
   }

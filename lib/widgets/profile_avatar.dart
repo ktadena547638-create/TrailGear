@@ -1,8 +1,10 @@
+// Circular avatar widget showing a user's selfie photo or fallback initials.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../theme/app_colors.dart';
 import 'local_image_provider.dart';
 
+// Displays a user's profile image or up to two uppercase initials if no photo is set.
 class ProfileAvatar extends StatelessWidget {
   const ProfileAvatar({
     this.photoUrl,

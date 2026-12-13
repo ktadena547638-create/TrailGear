@@ -1,40 +1,59 @@
+# Defines the TrailGear app metadata, Dart SDK range, and package dependencies.
 name: trailgear_project
 description: TrailGear equipment rental network
 publish_to: 'none'
 version: 1.0.0+1
 
+# Requires Dart 3.14 or newer.
 environment:
   sdk: ^3.14.0
 
 dependencies:
   flutter:
     sdk: flutter
+  # Captures live camera photos for identity selfies.
   camera: ^0.11.2
   cupertino_icons: ^1.0.8
+  # Handles Firebase sign-in, Firestore database, cloud functions, and push alerts.
   firebase_auth: ^6.1.0
   firebase_core: ^4.5.0
   cloud_firestore: ^6.1.0
   cloud_functions: ^6.0.4
   firebase_messaging: ^16.0.3
+  # Schedules local pickup and return reminder notifications.
   flutter_local_notifications: ^19.5.0
+  # Displays interactive hub maps and coordinates.
   flutter_map: ^8.2.2
+  # Manages app state and reactive data streams.
   flutter_riverpod: ^3.1.0
+  # Processes card payments through Stripe.
   flutter_stripe: ^12.1.0
+  # Enables Google Sign-In alongside email auth.
   google_sign_in: ^6.3.0
+  # Formats dates, times, and Philippine peso currency.
   intl: ^0.20.2
   latlong2: ^0.9.1
+  # Scans and generates QR codes for rental pickup and return receipts.
   mobile_scanner: ^7.1.3
   qr_flutter: ^4.1.0
+  # Converts rental reminder times to local device timezones.
   timezone: ^0.10.1
   equatable: ^3.0.0
+  # Handles role-based navigation and route guards.
   go_router: ^18.1.4
+  # Sends HTTP requests for Cloudinary uploads and Stripe calls.
   http: ^1.6.0
+  # Picks and crops gear or profile photos from the gallery or camera.
   image_picker: ^1.2.4
   image: ^4.13.1
+  # Streams high-accuracy device GPS coordinates for active rentals.
+  geolocator: ^14.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # Enforces standard Dart and Flutter lint rules.
   flutter_lints: ^6.0.0
 
 flutter:
+  # Enables Material Design icons across the app.
   uses-material-design: true

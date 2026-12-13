@@ -1,14 +1,25 @@
+<!-- Declares Android permissions, app entry activity, and local notification receivers. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Allows network calls to Firebase, Stripe, maps, and Cloudinary. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Allows taking identity selfies and scanning booking QR codes. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Allows high-accuracy GPS tracking for active gear rentals. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Allows showing push and local reminder notifications on Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Restores scheduled rental reminders after the device restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Allows scheduling exact-time rental pickup and return alerts. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- Keeps the CPU awake briefly when firing scheduled notifications. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application
         android:label="TrailGear"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Main Flutter launcher activity with singleTop to handle notification taps cleanly. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -36,9 +47,11 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Delivers scheduled local notifications at their trigger time. -->
         <receiver
             android:exported="false"
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <!-- Reschedules local notifications after device reboot or app update. -->
         <receiver
             android:exported="false"
             android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">

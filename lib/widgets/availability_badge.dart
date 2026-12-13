@@ -1,7 +1,9 @@
+// Pill badge indicating whether a gear item is available or sold out.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../theme/app_colors.dart';
 
+// Displays AVAILABLE or SOLD OUT styled with green or muted moss colors.
 class AvailabilityBadge extends StatelessWidget {
   const AvailabilityBadge({required this.available, super.key});
 

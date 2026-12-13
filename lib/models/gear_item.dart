@@ -1,9 +1,11 @@
+// Defines the GearItem data model, availability checks, and Firestore mapping.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import 'gear_add_on.dart';
 
+// Represents a rentable piece of equipment belonging to a hub and vendor.
 class GearItem extends Equatable {
   const GearItem({
     required this.id,
@@ -18,6 +20,7 @@ class GearItem extends Equatable {
     required this.hubId,
     required this.hubName,
     required this.vendorUid,
+    this.vendorName = '',
     this.photoUrl,
     this.catalogSection = 'Trail',
     this.condition = 'good',
@@ -44,6 +47,7 @@ class GearItem extends Equatable {
   final String hubId;
   final String hubName;
   final String vendorUid;
+  final String vendorName;
   final String? photoUrl;
   final String catalogSection;
   final String condition;
@@ -56,23 +60,35 @@ class GearItem extends Equatable {
   final int reviewCount;
   final double ratingTotal;
   final List<GearAddOn> addOns;
+  // Calculates the mean star rating across all submitted reviews.
   double get averageRating => reviewCount == 0 ? 0 : ratingTotal / reviewCount;
-  bool get canBeRented =>
-      rentable &&
-      !paused &&
-      condition != 'damaged' &&
-      condition != 'retired' &&
-      (stockCapacity ?? stockCount) > 0;
+  // Returns true only when the gear is active, undamaged, unpaused, and in stock.
+  bool get canBeRented {
+    final normalized = condition.trim().toLowerCase();
+    return rentable &&
+        !paused &&
+        !pausedByHub &&
+        !underRepair &&
+        normalized != 'damaged' &&
+        normalized != 'retired' &&
+        normalized != 'under_repair' &&
+        (stockCapacity ?? stockCount) > 0;
+  }
+  // Returns a human-readable status message explaining why gear is or is not rentable.
   String get availabilityMessage {
     if (condition == 'retired') return 'Retired and unavailable';
     if (condition == 'damaged') return 'Unavailable — needs repair';
+    if (condition == 'under_repair' || underRepair) {
+      return 'Unavailable — under repair';
+    }
     if (pausedByHub) return 'Temporarily paused — hub unavailable';
-    if (paused) return 'Temporarily paused by vendor';
-    if (!rentable) return 'Unavailable — vendor has paused rentals';
+    if (paused) return 'Temporarily paused by staff';
+    if (!rentable) return 'Unavailable — staff has paused rentals';
     if ((stockCapacity ?? stockCount) <= 0) return 'Temporarily out of stock';
     return 'Ready to rent; availability depends on your time';
   }
 
+  // Chooses a fallback Material icon based on the gear category name.
   IconData get icon {
     if (category.toLowerCase().contains('bike')) return Icons.directions_bike;
     if (category.toLowerCase().contains('skate')) return Icons.roller_skating;
@@ -81,6 +97,7 @@ class GearItem extends Equatable {
     return Icons.terrain;
   }
 
+  // Builds a GearItem from a Firestore document snapshot.
   factory GearItem.fromDocument(
     DocumentSnapshot<Map<String, dynamic>> document,
   ) {
@@ -91,8 +108,10 @@ class GearItem extends Equatable {
       return const {'pending', 'paid', 'active'}.contains(slot['status']);
     }).length;
     final rawStock = (data['stockCount'] as num?)?.toInt() ?? 0;
+    // Derive total capacity from stockCapacity or fallback to free stock plus active slots.
     final capacity =
         (data['stockCapacity'] as num?)?.toInt() ?? rawStock + occupiedCount;
+    // Filter out malformed or negative-priced add-ons.
     final addOns = (data['addOns'] as List<dynamic>? ?? const [])
         .whereType<Map>()
         .map((item) => GearAddOn.fromMap(Map<String, dynamic>.from(item)))
@@ -104,9 +123,11 @@ class GearItem extends Equatable {
               item.dailyRate >= 0,
         )
         .toList();
+    final rawTitle =
+        (data['name'] as String? ?? data['title'] as String? ?? '').trim();
     return GearItem(
       id: document.id,
-      name: data['name'] as String? ?? '',
+      name: rawTitle.isEmpty ? 'Unnamed Gear' : rawTitle,
       category: data['category'] as String? ?? 'Other',
       description: data['description'] as String? ?? '',
       size: data['size'] as String? ?? data['specifications'] as String? ?? '',
@@ -118,6 +139,7 @@ class GearItem extends Equatable {
       hubId: data['hubId'] as String? ?? '',
       hubName: data['hubName'] as String? ?? '',
       vendorUid: data['vendorUid'] as String? ?? '',
+      vendorName: data['vendorName'] as String? ?? '',
       photoUrl: data['photoUrl'] as String?,
       catalogSection: data['catalogSection'] as String? ?? 'Trail',
       condition: data['condition'] as String? ?? 'good',
@@ -133,6 +155,7 @@ class GearItem extends Equatable {
     );
   }
 
+  // Serializes this gear item into a map for creating or updating in Firestore.
   Map<String, Object?> toMap() => {
     'name': name.trim(),
     'category': category.trim(),
@@ -145,6 +168,7 @@ class GearItem extends Equatable {
     'hubId': hubId,
     'hubName': hubName,
     'vendorUid': vendorUid,
+    'vendorName': vendorName.trim(),
     'photoUrl': photoUrl,
     'catalogSection': catalogSection,
     'condition': condition,
@@ -153,6 +177,8 @@ class GearItem extends Equatable {
     'paused': paused,
     'pausedByHub': pausedByHub,
     'rentable': rentable,
+    'isAvailable': rentable,
+    'isPaused': paused,
     'stockCapacity': stockCapacity ?? stockCount,
     'reviewCount': reviewCount,
     'ratingTotal': ratingTotal,
@@ -173,6 +199,7 @@ class GearItem extends Equatable {
     hubId,
     hubName,
     vendorUid,
+    vendorName,
     photoUrl,
     catalogSection,
     condition,

@@ -1,7 +1,9 @@
+// CustomPainter that draws subtle sine-wave topographic contour lines on headers.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
+// Paints decorative contour lines across headers and gear placeholder cards.
 class TopoPainter extends CustomPainter {
   const TopoPainter({this.lineColor = const Color(0x18FFFFFF)});
 

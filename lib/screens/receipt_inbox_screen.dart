@@ -1,3 +1,4 @@
+// Streams local payment, return, and adjustment receipts for the signed-in renter.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
@@ -6,6 +7,7 @@ import '../config/env.dart';
 import '../theme/app_colors.dart';
 import '../utils/currency.dart';
 
+// Lists itemized receipts from Firestore's test_inbox collection newest first.
 class ReceiptInboxScreen extends StatelessWidget {
   const ReceiptInboxScreen({super.key});
 
@@ -18,6 +20,7 @@ class ReceiptInboxScreen extends StatelessWidget {
       );
     }
 
+    // Query only receipts belonging to the signed-in renter.
     final receipts = FirebaseFirestore.instance
         .collection('test_inbox')
         .where('renterUid', isEqualTo: uid)

@@ -1,9 +1,16 @@
+// Captures a front-camera selfie and crops it to a square JPEG for profile storage.
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:go_router/go_router.dart';
+import 'package:image/image.dart' as img;
 
 import '../theme/app_colors.dart';
 
+// Camera screen that returns a cropped square selfie XFile when popped.
 class SelfieCaptureScreen extends StatefulWidget {
   const SelfieCaptureScreen({super.key});
 
@@ -22,6 +29,7 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
     _initializeCamera();
   }
 
+  // Finds the front-facing camera (or falls back to the first camera) and starts previewing.
   Future<void> _initializeCamera() async {
     try {
       final cameras = await availableCameras();
@@ -45,13 +53,15 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
     }
   }
 
+  // Takes a photo, crops it to a 1:1 square JPEG, and returns it to the caller.
   Future<void> _capture() async {
     final controller = _controller;
     if (controller == null || _capturing) return;
     setState(() => _capturing = true);
     try {
       final photo = await controller.takePicture();
-      if (mounted) context.pop(photo);
+      final croppedPhoto = await _cropToSquareJpeg(photo);
+      if (mounted) context.pop(croppedPhoto);
     } catch (error) {
       if (mounted) {
         setState(() => _error = error);
@@ -62,6 +72,33 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
     } finally {
       if (mounted) setState(() => _capturing = false);
     }
+  }
+
+  // Center-crops and scales the captured image to at most 480x480 pixels.
+  Future<XFile> _cropToSquareJpeg(XFile photo) async {
+    final rawBytes = await photo.readAsBytes();
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) return photo;
+
+    final oriented = img.bakeOrientation(decoded);
+    final size = math.min(oriented.width, oriented.height);
+    final cropped = img.copyCrop(
+      oriented,
+      x: (oriented.width - size) ~/ 2,
+      y: (oriented.height - size) ~/ 2,
+      width: size,
+      height: size,
+    );
+    final resized = size > 480
+        ? img.copyResize(cropped, width: 480, height: 480)
+        : cropped;
+
+    final jpgBytes = Uint8List.fromList(img.encodeJpg(resized, quality: 82));
+    if (!kIsWeb && photo.path.isNotEmpty) {
+      await File(photo.path).writeAsBytes(jpgBytes, flush: true);
+      return XFile(photo.path, mimeType: 'image/jpeg', name: 'selfie.jpg');
+    }
+    return XFile.fromData(jpgBytes, mimeType: 'image/jpeg', name: 'selfie.jpg');
   }
 
   @override
@@ -87,11 +124,26 @@ class _SelfieCaptureScreenState extends State<SelfieCaptureScreen> {
                 children: [
                   Expanded(
                     child: Center(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(20),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: AspectRatio(
-                          aspectRatio: controller.value.aspectRatio,
-                          child: CameraPreview(controller),
+                          aspectRatio: 1,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: FittedBox(
+                              fit: BoxFit.cover,
+                              clipBehavior: Clip.hardEdge,
+                              child: SizedBox(
+                                width: 320,
+                                height:
+                                    320 /
+                                    (controller.value.aspectRatio > 0
+                                        ? 1 / controller.value.aspectRatio
+                                        : 0.75),
+                                child: CameraPreview(controller),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),

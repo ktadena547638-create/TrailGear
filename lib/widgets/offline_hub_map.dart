@@ -1,8 +1,10 @@
+// Custom-painted Davao City hub map used when running offline or in local emulator mode.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import '../models/hub.dart';
 import '../theme/app_colors.dart';
 
+// Draws stylized map roads, coastline, and tappable hub pins without network tiles.
 class OfflineHubMap extends StatelessWidget {
   const OfflineHubMap({
     required this.hubs,

@@ -1,4 +1,6 @@
+// Configures Gradle plugin repositories, Flutter tooling, and Android plugin versions.
 pluginManagement {
+    // Reads the local Flutter SDK path from local.properties.
     val flutterSdkPath =
         run {
             val properties = java.util.Properties()
@@ -17,6 +19,7 @@ pluginManagement {
     }
 }
 
+// Declares top-level Android, Kotlin, Flutter, and Google Services Gradle plugins.
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
     id("com.android.application") version "9.3.1" apply false
@@ -24,4 +27,5 @@ plugins {
     id("com.google.gms.google-services") version "4.4.4" apply false
 }
 
+// Includes the main Android app module in this Gradle build.
 include(":app")

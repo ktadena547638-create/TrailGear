@@ -1,3 +1,5 @@
+// Manages push notifications, scheduled local rental reminders, and in-app alert feeds.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -9,9 +11,11 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../config/env.dart';
 
+// Entry point required by Firebase Messaging when a push arrives while the app is closed.
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {}
 
+// Coordinates local reminder timers, FCM device tokens, and Firestore system alerts.
 class NotificationService {
   NotificationService()
     : _local = FlutterLocalNotificationsPlugin(),
@@ -20,7 +24,9 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _local;
   final FirebaseMessaging _messaging;
   bool _initialized = false;
+  static final Set<String> _notifiedOverdueIds = <String>{};
 
+  // Sets up local notification channels, permissions, and foreground push listeners.
   Future<void> initialize() async {
     if (_initialized || kIsWeb) return;
     tz_data.initializeTimeZones();
@@ -69,6 +75,7 @@ class NotificationService {
     _initialized = true;
   }
 
+  // Saves the device's FCM token to the user document and subscribes to user-specific alerts.
   Future<void> registerDevice(String uid) async {
     if (kIsWeb || Env.isLocalMode) return;
     final token = await _messaging.getToken();
@@ -81,6 +88,7 @@ class NotificationService {
     }
   }
 
+  // Schedules 15-minute and 5-minute local warnings before an active rental ends.
   Future<void> scheduleRentalAlerts({
     required String bookingId,
     required DateTime activatedAt,
@@ -119,6 +127,7 @@ class NotificationService {
           payload: payload,
         );
       } catch (_) {
+        // Fall back to inexact scheduling if exact-alarm permission was denied.
         await _local.zonedSchedule(
           item.id,
           'Rental time reminder',
@@ -132,9 +141,43 @@ class NotificationService {
     }
   }
 
+  // Cancels any pending reminder alerts when a rental is returned early.
   Future<void> cancelRentalAlerts(String bookingId) async {
     await _local.cancel(_notificationId(bookingId, 15));
     await _local.cancel(_notificationId(bookingId, 5));
+  }
+
+  // Sends a deduplicated expiration alert to the renter and hub staff when an active rental is overdue.
+  Future<void> notifyRentalExpiredIfNeeded({
+    required String bookingId,
+    required String gearName,
+    required String renterUid,
+    required String hubId,
+  }) async {
+    if (_notifiedOverdueIds.contains(bookingId)) return;
+    _notifiedOverdueIds.add(bookingId);
+    final label = gearName.trim().isEmpty ? 'your rented gear' : gearName.trim();
+    await logSystemNotification(
+      title: 'Rental time expired',
+      message:
+          'Your rental for $label has passed its return deadline. Late fees of ₱10.00/hour now apply.',
+      type: 'rental_overdue',
+      targetRole: 'renter_only',
+      targetUserId: renterUid,
+      hubId: hubId,
+      relatedId: bookingId,
+      dedupeKey: 'overdue_renter_$bookingId',
+    );
+    await logSystemNotification(
+      title: 'Overdue rental alert',
+      message:
+          '$label is past its return deadline. Late fees of ₱10.00/hour now apply.',
+      type: 'rental_overdue',
+      targetRole: 'admin_staff',
+      hubId: hubId,
+      relatedId: bookingId,
+      dedupeKey: 'overdue_staff_$bookingId',
+    );
   }
 
   int _notificationId(String bookingId, int minutes) {
@@ -143,5 +186,215 @@ class NotificationService {
       value = (value * 31 + unit) & 0x7fffffff;
     }
     return value;
+  }
+
+  static String normalizeScope(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    return switch (normalized) {
+      'admin' || 'admin_only' => 'admin_only',
+      'vendor' || 'staff' || 'admin_staff' => 'admin_staff',
+      'all' || 'admin_staff_renter' => 'all',
+      'staff_renter' => 'staff_renter',
+      'renter' || 'renter_only' => 'renter_only',
+      _ => normalized.isEmpty ? 'all' : normalized,
+    };
+  }
+
+  /// Logs a lightweight system event to Firestore `notifications` (Spark Plan).
+  Future<void> logSystemNotification({
+    required String title,
+    required String message,
+    required String type,
+    required String targetRole,
+    String? targetUid,
+    String? targetUserId,
+    String? hubId,
+    String? relatedId,
+    String? dedupeKey,
+  }) async {
+    try {
+      final resolvedTargetUid = targetUserId ?? targetUid;
+      final scope = normalizeScope(targetRole);
+      final payload = <String, Object?>{
+        'title': title.trim(),
+        'message': message.trim(),
+        'type': type,
+        'targetRole': scope,
+        if (resolvedTargetUid != null && resolvedTargetUid.isNotEmpty) ...{
+          'targetUserId': resolvedTargetUid,
+          'targetUid': resolvedTargetUid,
+        },
+        if (hubId != null && hubId.isNotEmpty) 'hubId': hubId,
+        if (relatedId != null && relatedId.isNotEmpty) 'relatedId': relatedId,
+        if (dedupeKey != null && dedupeKey.isNotEmpty) 'dedupeKey': dedupeKey,
+        'readBy': <String>[],
+        'createdAt': FieldValue.serverTimestamp(),
+      };
+      if (dedupeKey != null && dedupeKey.isNotEmpty) {
+        final docRef = FirebaseFirestore.instance
+            .collection('notifications')
+            .doc(dedupeKey);
+        final existing = await docRef.get();
+        if (existing.exists) return;
+        await docRef.set(payload);
+        return;
+      }
+      await FirebaseFirestore.instance.collection('notifications').add(payload);
+    } catch (_) {
+      // Never block primary booking/gear/admin actions if notification write fails.
+    }
+  }
+
+  /// Streams recent system notifications scoped strictly to the signed-in user's role.
+  Stream<List<Map<String, dynamic>>> watchSystemNotifications({
+    required String role,
+    required String uid,
+    String? assignedHubId,
+  }) {
+    final rawRole = role.trim().toLowerCase();
+    final normalizedRole = rawRole == 'vendor' ? 'staff' : rawRole;
+    final collection = FirebaseFirestore.instance.collection('notifications');
+
+    if (normalizedRole == 'admin') {
+      return collection
+          .orderBy('createdAt', descending: true)
+          .limit(60)
+          .snapshots()
+          .map(
+            (snapshot) => snapshot.docs
+                .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
+                .toList(),
+          );
+    }
+
+    if (normalizedRole == 'staff') {
+      return collection
+          .where(
+            'targetRole',
+            whereIn: const [
+              'admin_staff',
+              'staff',
+              'vendor',
+              'staff_renter',
+              'all',
+              'admin_staff_renter',
+            ],
+          )
+          .limit(60)
+          .snapshots()
+          .map((snapshot) {
+            final hubFilter = assignedHubId?.trim() ?? '';
+            final list = snapshot.docs
+                .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
+                .where((item) {
+                  final scope = normalizeScope(
+                    item['targetRole'] as String? ?? 'all',
+                  );
+                  if (scope == 'all') return true;
+                  final targetUid =
+                      (item['targetUserId'] ?? item['targetUid']) as String?;
+                  if (targetUid != null &&
+                      targetUid.isNotEmpty &&
+                      targetUid == uid) {
+                    return true;
+                  }
+                  final itemHubId = (item['hubId'] as String? ?? '').trim();
+                  if (hubFilter.isNotEmpty &&
+                      itemHubId.isNotEmpty &&
+                      itemHubId != hubFilter) {
+                    return false;
+                  }
+                  return true;
+                })
+                .toList();
+            _sortNewestFirst(list);
+            return list;
+          });
+    }
+
+    // Renters receive personal alerts (targetUserId == uid) plus general announcements (all).
+    final controller = StreamController<List<Map<String, dynamic>>>.broadcast();
+    final personalMap = <String, Map<String, dynamic>>{};
+    final broadcastMap = <String, Map<String, dynamic>>{};
+
+    void emit() {
+      final combined = <String, Map<String, dynamic>>{
+        ...broadcastMap,
+        ...personalMap,
+      };
+      final list = combined.values.toList();
+      _sortNewestFirst(list);
+      if (!controller.isClosed) controller.add(list);
+    }
+
+    final sub1 = collection
+        .where('targetUserId', isEqualTo: uid)
+        .limit(50)
+        .snapshots()
+        .listen((snap) {
+          personalMap
+            ..clear()
+            ..addEntries(
+              snap.docs.map(
+                (d) => MapEntry(d.id, {'id': d.id, ...d.data()}),
+              ),
+            );
+          emit();
+        }, onError: controller.addError);
+
+    final sub2 = collection
+        .where('targetRole', whereIn: const ['all', 'admin_staff_renter'])
+        .limit(20)
+        .snapshots()
+        .listen((snap) {
+          broadcastMap
+            ..clear()
+            ..addEntries(
+              snap.docs.map(
+                (d) => MapEntry(d.id, {'id': d.id, ...d.data()}),
+              ),
+            );
+          emit();
+        }, onError: controller.addError);
+
+    controller.onCancel = () async {
+      await sub1.cancel();
+      await sub2.cancel();
+    };
+    return controller.stream;
+  }
+
+  void _sortNewestFirst(List<Map<String, dynamic>> list) {
+    list.sort((a, b) {
+      final aTs = a['createdAt'];
+      final bTs = b['createdAt'];
+      final aMs = aTs is Timestamp ? aTs.millisecondsSinceEpoch : 0;
+      final bMs = bTs is Timestamp ? bTs.millisecondsSinceEpoch : 0;
+      return bMs.compareTo(aMs);
+    });
+  }
+
+  /// Marks a single notification document as read by [uid].
+  Future<void> markAsRead(String id, String uid) async {
+    if (id.isEmpty || uid.isEmpty) return;
+    await FirebaseFirestore.instance
+        .collection('notifications')
+        .doc(id)
+        .update({
+          'readBy': FieldValue.arrayUnion([uid]),
+        });
+  }
+
+  /// Marks all given notification documents as read by [uid].
+  Future<void> markAllAsRead(List<String> ids, String uid) async {
+    if (ids.isEmpty || uid.isEmpty) return;
+    final firestore = FirebaseFirestore.instance;
+    final batch = firestore.batch();
+    for (final id in ids) {
+      batch.update(firestore.collection('notifications').doc(id), {
+        'readBy': FieldValue.arrayUnion([uid]),
+      });
+    }
+    await batch.commit();
   }
 }
