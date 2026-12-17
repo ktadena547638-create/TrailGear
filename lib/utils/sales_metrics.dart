@@ -31,6 +31,8 @@ class SalesSummary {
   final double averageOrderValue;
 
   int get activeOrPickupOrders => activeOrders + paidForPickupOrders;
+  // Paid, active, and returned bookings that contribute to gross revenue and AOV.
+  int get revenueOrders => completedOrders + activeOrPickupOrders;
   int get cancelledOrFailedOrders =>
       cancelledOrders + expiredOrders + failedOrders;
 
@@ -114,13 +116,15 @@ DateTime bookingActivityDate(Booking b) {
   return DateTime(raw.year, raw.month, raw.day);
 }
 
-// Wraps fields containing commas or quotes so CSV rows stay valid.
+// Wraps fields containing commas, quotes, or newlines per RFC-4180 so CSV rows stay valid.
 String _csvEscape(String value) {
-  final cleaned = value.replaceAll('\r\n', ' ').replaceAll('\n', ' ');
-  if (cleaned.contains(',') || cleaned.contains('"')) {
-    return '"${cleaned.replaceAll('"', '""')}"';
+  if (value.contains(',') ||
+      value.contains('"') ||
+      value.contains('\n') ||
+      value.contains('\r')) {
+    return '"${value.replaceAll('"', '""')}"';
   }
-  return cleaned;
+  return value;
 }
 
 // Generates a CSV report with one row per booking followed by summary totals.

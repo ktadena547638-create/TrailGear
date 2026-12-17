@@ -1,10 +1,11 @@
 // Handles email and Google sign-in, registration, sign-out, and user role lookup.
 import 'dart:math' as math;
 
+import 'package:camera/camera.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:camera/camera.dart';
 
 import '../config/env.dart';
 import 'cloudinary_selfie_service.dart';
@@ -30,8 +31,15 @@ class AuthService {
   String? _cachedClaimsUid;
   Map<String, dynamic>? _cachedClaims;
 
-  GoogleSignIn get _googleSignInClient =>
-      _googleSignIn ??= GoogleSignIn(scopes: const ['email', 'profile']);
+  // Web OAuth client ID (client_type: 3) from android/app/google-services.json
+  // so Android/iOS Google Sign-In always mints an idToken for Firebase Auth.
+  static const _googleServerClientId =
+      '179878212521-ajovetnabd5ubk34s7qrer8m6c20id9e.apps.googleusercontent.com';
+
+  GoogleSignIn get _googleSignInClient => _googleSignIn ??= GoogleSignIn(
+        scopes: const ['email', 'profile'],
+        serverClientId: kIsWeb ? null : _googleServerClientId,
+      );
 
   Stream<User?> get authChanges => _auth.authStateChanges();
 
@@ -199,11 +207,6 @@ class AuthService {
     if (Env.isLocalMode) {
       throw StateError('Google sign-in is disabled in the local demo.');
     }
-    try {
-      await _googleSignInClient.signOut();
-    } catch (_) {
-      // Ignore stale session sign-out errors before re-prompting.
-    }
     final account = await _googleSignInClient.signIn();
     if (account == null) {
       return null;
@@ -238,21 +241,34 @@ class AuthService {
       final rawExistingRole = existingData['role'] as String?;
       final hasExistingRole =
           existing.exists && rawExistingRole?.isNotEmpty == true;
+      // Only check for first-ever admin on brand-new user creation; existing docs
+      // without a role must default to 'renter' to satisfy Firestore update rules.
       final initialRole = hasExistingRole
           ? (rawExistingRole == 'vendor' ? 'staff' : rawExistingRole!)
-          : await _resolveInitialRole();
+          : (existing.exists ? 'renter' : await _resolveInitialRole());
       final needsRoleMigration = rawExistingRole == 'vendor';
       final existingPublicId = existingData['publicId'] as String?;
       final publicId = (existingPublicId == null || existingPublicId.isEmpty)
           ? await _generateUniquePublicId()
           : existingPublicId;
       final hasSelfieField = existingData.containsKey('selfieUrl');
+      // Safely fall back when Google accounts omit displayName or photoURL.
+      final userDisplayName = user.displayName?.trim();
+      final accountDisplayName = account.displayName?.trim();
+      final resolvedDisplayName =
+          (userDisplayName != null && userDisplayName.isNotEmpty)
+          ? userDisplayName
+          : (accountDisplayName != null && accountDisplayName.isNotEmpty)
+          ? accountDisplayName
+          : 'TrailGear user';
+      final photoUrl = user.photoURL?.trim();
+      final hasPhotoUrl = photoUrl != null && photoUrl.isNotEmpty;
       await userRef.set({
         'uid': user.uid,
         'email': user.email,
         if ((existingData['displayName'] as String?)?.trim().isNotEmpty != true)
-          'displayName': user.displayName ?? account.displayName ?? 'TrailGear user',
-        if (!hasSelfieField && user.photoURL != null) 'selfieUrl': user.photoURL,
+          'displayName': resolvedDisplayName,
+        if (!hasSelfieField && hasPhotoUrl) 'selfieUrl': photoUrl,
         if (!hasExistingRole || needsRoleMigration) 'role': initialRole,
         if (existingPublicId == null || existingPublicId.isEmpty)
           'publicId': publicId,
@@ -276,7 +292,11 @@ class AuthService {
         ) ??
         false;
     if (!Env.isLocalMode && isGoogleUser) {
-      await _googleSignInClient.signOut();
+      try {
+        await _googleSignInClient.signOut();
+      } catch (_) {
+        // Always proceed with Firebase sign-out even if Play Services sign-out fails.
+      }
     }
     await _auth.signOut();
   }

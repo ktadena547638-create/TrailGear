@@ -31,6 +31,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Uint8List? _selfieBytes;
   bool _registering = false;
   bool _busy = false;
+  bool _googleBusy = false;
   bool _obscure = true;
 
   @override
@@ -122,18 +123,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   // Starts Google Sign-In when not running in local emulator mode.
   Future<void> _googleSignIn() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _googleBusy = true;
+    });
     try {
       final credential = await ref.read(authServiceProvider).signInWithGoogle();
-      if (credential == null) return;
+      if (credential == null) {
+        // User dismissed the Google account picker without selecting an account.
+        return;
+      }
     } on FirebaseAuthException catch (error) {
-      _showMessage('Google sign-in failed: ${ErrorMapper.message(error)}');
+      _showMessage(
+        'Google sign-in failed [${error.code}]: ${ErrorMapper.message(error)}',
+      );
     } on PlatformException catch (error) {
-      _showMessage('Google sign-in failed: ${ErrorMapper.message(error)}');
+      _showMessage(
+        'Google sign-in failed [${error.code}]: ${ErrorMapper.message(error)}',
+      );
     } catch (error) {
       _showMessage('Google sign-in failed: ${ErrorMapper.message(error)}');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      // Always clear loading flags so the button never stays stuck on cancel or error.
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _googleBusy = false;
+        });
+      }
     }
   }
 
@@ -420,7 +437,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       const SizedBox(height: 20),
                       ElevatedButton.icon(
                         onPressed: _busy ? null : _submit,
-                        icon: _busy
+                        icon: (_busy && !_googleBusy)
                             ? const SizedBox.square(
                                 dimension: 18,
                                 child: CircularProgressIndicator(
@@ -439,8 +456,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       if (!Env.isLocalMode) ...[
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _googleSignIn,
-                          icon: const Icon(Icons.g_mobiledata, size: 24),
-                          label: const Text('Continue with Google'),
+                          icon: _googleBusy
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.g_mobiledata, size: 24),
+                          label: Text(
+                            _googleBusy
+                                ? 'Signing in with Google...'
+                                : 'Continue with Google',
+                          ),
                         ),
                         const SizedBox(height: 12),
                       ],

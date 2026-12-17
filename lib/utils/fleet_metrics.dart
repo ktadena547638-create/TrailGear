@@ -2,6 +2,19 @@
 import '../models/booking.dart';
 import '../models/gear_item.dart';
 
+// Shared filter helper so dashboard cards and drilldown sheets classify inactive/in-repair gear identically.
+bool isGearInactiveOrInRepair(GearItem gear) {
+  final normalizedCondition = gear.condition.trim().toLowerCase();
+  return !gear.canBeRented ||
+      gear.underRepair ||
+      gear.paused ||
+      gear.pausedByHub ||
+      !gear.rentable ||
+      normalizedCondition == 'under_repair' ||
+      normalizedCondition == 'damaged' ||
+      normalizedCondition == 'retired';
+}
+
 // Holds unit counts split into ready-to-rent, awaiting pickup, in-use, and inactive/repair.
 class FleetMetrics {
   const FleetMetrics({
@@ -27,16 +40,8 @@ class FleetMetrics {
 
     for (final gear in gears) {
       final units = gear.stockCapacity ?? gear.stockCount;
-      final normalizedCondition = gear.condition.trim().toLowerCase();
       // Group paused, damaged, retired, and under-repair gear into the inactive bucket.
-      final isInactiveOrRepair =
-          !gear.canBeRented ||
-          gear.underRepair ||
-          gear.paused ||
-          gear.pausedByHub ||
-          !gear.rentable ||
-          normalizedCondition == 'damaged' ||
-          normalizedCondition == 'retired';
+      final isInactiveOrRepair = isGearInactiveOrInRepair(gear);
 
       if (isInactiveOrRepair) {
         inactiveOrInRepair += units > 0 ? units : 1;

@@ -581,7 +581,7 @@ class _GearEditorDialogState extends ConsumerState<GearEditorDialog> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${widget.gear!.category} · ${widget.gear!.hubName} · ${widget.gear!.stockCount} units',
+                    '${widget.gear!.category} · ${widget.gear!.hubName} · ${widget.gear!.stockCount} ${widget.gear!.stockCount == 1 ? 'unit' : 'units'}',
                     style: const TextStyle(fontSize: 12.5, color: kSlateMoss),
                   ),
                   const SizedBox(height: 4),

@@ -10,23 +10,13 @@ import '../theme/app_colors.dart';
 import '../utils/currency.dart';
 import '../utils/date_format.dart';
 import '../utils/error_mapper.dart';
+import '../utils/fleet_metrics.dart';
 import 'gear_details_sheet.dart';
 import 'gear_thumbnail.dart';
 import 'rental_handover_sheet.dart';
 import 'status_badge.dart';
 
 enum FleetStatusFilter { readyToRent, forPickup, inUse, inactiveOrInRepair }
-
-bool _isGearInactiveOrRepair(GearItem gear) {
-  final normalizedCondition = gear.condition.trim().toLowerCase();
-  return !gear.canBeRented ||
-      gear.underRepair ||
-      gear.paused ||
-      gear.pausedByHub ||
-      !gear.rentable ||
-      normalizedCondition == 'damaged' ||
-      normalizedCondition == 'retired';
-}
 
 // Opens a scrollable sheet listing either bookings (for pickup/in use) or gear (ready/inactive).
 Future<void> showFleetStatusDrilldownSheet(
@@ -50,7 +40,7 @@ Future<void> showFleetStatusDrilldownSheet(
 
   final filteredGears = !isBookingList
       ? gears.where((g) {
-          final inactive = _isGearInactiveOrRepair(g);
+          final inactive = isGearInactiveOrInRepair(g);
           return filter == FleetStatusFilter.inactiveOrInRepair
               ? inactive
               : !inactive;
@@ -320,6 +310,15 @@ class _DrilldownSheetBodyState extends ConsumerState<_DrilldownSheetBody> {
     final count = widget.isBookingList
         ? widget.bookings.length
         : widget.gears.length;
+    final totalUnits = widget.isBookingList
+        ? count
+        : widget.gears.fold<int>(
+            0,
+            (sum, g) => sum + (g.stockCapacity ?? g.stockCount),
+          );
+    final headerBadgeText = widget.isBookingList
+        ? '$count ${count == 1 ? 'order' : 'orders'}'
+        : '$count ${count == 1 ? 'listing' : 'listings'} · $totalUnits ${totalUnits == 1 ? 'unit' : 'units'}';
     final batchEnabled = widget.enableBatchPickup || widget.enableBatchInUse;
     final allSelected =
         batchEnabled &&
@@ -371,7 +370,7 @@ class _DrilldownSheetBodyState extends ConsumerState<_DrilldownSheetBody> {
                     border: Border.all(color: kStoneBorder),
                   ),
                   child: Text(
-                    '$count ${count == 1 ? 'item' : 'items'}',
+                    headerBadgeText,
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
@@ -601,6 +600,7 @@ class _GearDrilldownTile extends StatelessWidget {
   String _conditionLabel(String raw) => switch (raw.trim().toLowerCase()) {
     'good' => 'Good',
     'fair_worn' => 'Fair / Worn',
+    'under_repair' => 'Under repair',
     'damaged' => 'Damaged',
     'retired' => 'Retired',
     _ => raw.isEmpty ? 'Good' : raw,
@@ -608,13 +608,23 @@ class _GearDrilldownTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusLabel = gear.underRepair
+    final normalizedCondition = gear.condition.trim().toLowerCase();
+    final totalUnits = gear.stockCapacity ?? gear.stockCount;
+    final statusLabel =
+        gear.underRepair || normalizedCondition == 'under_repair'
         ? 'Under repair'
+        : normalizedCondition == 'retired'
+        ? 'Retired'
+        : normalizedCondition == 'damaged'
+        ? 'Damaged'
         : gear.pausedByHub
         ? 'Hub paused'
-        : gear.paused
+        : gear.paused || !gear.rentable
         ? 'Paused'
+        : totalUnits <= 0
+        ? 'Out of stock'
         : _conditionLabel(gear.condition);
+    final unitWord = gear.stockCount == 1 ? 'unit' : 'units';
 
     return Material(
       color: kChalkWhite,
@@ -657,7 +667,11 @@ class _GearDrilldownTile extends StatelessWidget {
                       style: const TextStyle(fontSize: 12, color: kSlateMoss),
                     ),
                     const SizedBox(height: 4),
-                    Row(
+                    // Wrap prevents horizontal RenderFlex overflow on narrow screens or large text scales.
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -670,6 +684,8 @@ class _GearDrilldownTile extends StatelessWidget {
                           ),
                           child: Text(
                             statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -677,9 +693,8 @@ class _GearDrilldownTile extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
                         Text(
-                          '${gear.stockCount} units · ${formatPhp(gear.dailyRate)}/day',
+                          '${gear.stockCount} $unitWord · ${formatPhp(gear.dailyRate)}/day',
                           style: const TextStyle(
                             fontSize: 11.5,
                             color: kSlateMoss,
@@ -716,7 +731,9 @@ class _BookingDrilldownTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unitWord = booking.billingUnit == 'daily' ? 'day(s)' : 'hr(s)';
+    final unitWord = booking.billingUnit == 'daily'
+        ? (booking.rentalUnits == 1 ? 'day' : 'days')
+        : (booking.rentalUnits == 1 ? 'hr' : 'hrs');
     return Material(
       color: kChalkWhite,
       borderRadius: BorderRadius.circular(12),
@@ -758,6 +775,7 @@ class _BookingDrilldownTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           formatPhp(booking.totalAmount),
                           style: const TextStyle(

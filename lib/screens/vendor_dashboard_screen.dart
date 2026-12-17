@@ -43,7 +43,7 @@ class _VendorDashboardScreenState extends ConsumerState<VendorDashboardScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Operations'),
+        title: const Text('Staff Hub'),
         actions: [
           const NotificationsBellButton(),
           IconButton(

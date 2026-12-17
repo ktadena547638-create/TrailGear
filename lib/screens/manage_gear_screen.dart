@@ -204,7 +204,7 @@ class ManageGearScreen extends ConsumerWidget {
                                 ),
                               ),
                               subtitle: Text(
-                                '${gear.hubName} · ${gear.stockCount} units · ${gear.condition} · ${gear.paused
+                                '${gear.hubName} · ${gear.stockCount} ${gear.stockCount == 1 ? 'unit' : 'units'} · ${gear.condition} · ${gear.paused
                                     ? 'paused'
                                     : gear.rentable
                                     ? 'rentable'

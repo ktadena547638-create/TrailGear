@@ -31,12 +31,19 @@ class ErrorMapper {
     }
     if (error is PlatformException) {
       final msg = error.message?.trim() ?? '';
+      if (error.code == 'sign_in_canceled' || error.code == 'canceled') {
+        return 'Google Sign-In was canceled.';
+      }
       // Surface a clear hint when Google Sign-In fails due to a missing SHA-1 fingerprint.
-      if (error.code == 'sign_in_failed' && msg.contains('10')) {
+      if (error.code == 'sign_in_failed' &&
+          (msg.contains('10') || msg.contains('12500'))) {
         return 'Google Sign-In configuration error (ApiException 10): verify SHA-1 fingerprint and OAuth client in Firebase Console.';
       }
       if (error.code == 'network_error') {
         return 'Network error during Google Sign-In. Check your connection and try again.';
+      }
+      if (error.code == 'sign_in_required') {
+        return 'Select a Google account to continue.';
       }
       return msg.isNotEmpty ? '$msg (${error.code})' : 'Platform error (${error.code}).';
     }

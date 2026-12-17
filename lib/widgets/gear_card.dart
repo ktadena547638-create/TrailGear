@@ -35,7 +35,7 @@ class GearCard extends ConsumerWidget {
         ? 'PAUSED'
         : gear.stockCount == 0
         ? 'OUT OF STOCK'
-        : '${gear.stockCount} units';
+        : '${gear.stockCount} ${gear.stockCount == 1 ? 'unit' : 'units'}';
 
     final statusColor = canReserve
         ? kPineGreen

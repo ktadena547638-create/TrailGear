@@ -8,7 +8,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.trailgear_project"
+    namespace = "ph.trailgear.app"
     compileSdk = flutter.compileSdkVersion
     // Pins the Android NDK version used to compile native plugins.
     ndkVersion = "30.0.16248370"

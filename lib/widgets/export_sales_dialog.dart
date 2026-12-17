@@ -1,26 +1,31 @@
-// Dialog for exporting filtered booking and sales data as a CSV file or clipboard text.
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
+// Dialog for exporting filtered booking and sales data as a real CSV file or clipboard text.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../models/booking.dart';
 import '../theme/app_colors.dart';
+import '../utils/csv_exporter.dart';
 import '../utils/currency.dart';
 import '../utils/date_format.dart';
 import '../utils/sales_metrics.dart';
 
-enum ExportScope { selectedDay, selectedMonth, selectedYear, allTime }
+enum ExportScope {
+  reportingPeriod,
+  selectedDay,
+  selectedMonth,
+  selectedYear,
+  allTime,
+}
 
-// Opens the sales export dialog for a chosen day, month, year, or all-time range.
+// Opens the sales export dialog for a reporting period, day, month, year, or all-time range.
 Future<void> showExportSalesDialog(
   BuildContext context, {
   required List<Booking> allBookings,
   required DateTime selectedDay,
   required int selectedYear,
   required int selectedMonth,
+  int? reportingPeriodDays,
   bool includeAllTime = true,
 }) async {
   await showDialog<void>(
@@ -30,6 +35,7 @@ Future<void> showExportSalesDialog(
       selectedDay: selectedDay,
       selectedYear: selectedYear,
       selectedMonth: selectedMonth,
+      reportingPeriodDays: reportingPeriodDays,
       includeAllTime: includeAllTime,
     ),
   );
@@ -41,6 +47,7 @@ class _ExportSalesDialog extends StatefulWidget {
     required this.selectedDay,
     required this.selectedYear,
     required this.selectedMonth,
+    required this.reportingPeriodDays,
     required this.includeAllTime,
   });
 
@@ -48,6 +55,7 @@ class _ExportSalesDialog extends StatefulWidget {
   final DateTime selectedDay;
   final int selectedYear;
   final int selectedMonth;
+  final int? reportingPeriodDays;
   final bool includeAllTime;
 
   @override
@@ -64,9 +72,14 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
   @override
   void initState() {
     super.initState();
-    _scope = widget.selectedYear <= 0 && widget.includeAllTime
-        ? ExportScope.allTime
-        : ExportScope.selectedMonth;
+    // Default to the active reporting period when opened from Admin, or selected month on Staff.
+    if (widget.reportingPeriodDays != null) {
+      _scope = ExportScope.reportingPeriod;
+    } else if (widget.selectedYear <= 0 && widget.includeAllTime) {
+      _scope = ExportScope.allTime;
+    } else {
+      _scope = ExportScope.selectedMonth;
+    }
   }
 
   List<Booking> _filtered() {
@@ -76,6 +89,12 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
       widget.selectedDay.day,
     );
     return switch (_scope) {
+      ExportScope.reportingPeriod => widget.allBookings.where((b) {
+        final days = widget.reportingPeriodDays ?? 30;
+        final cutoff = DateTime.now().subtract(Duration(days: days));
+        final d = b.returnedAt ?? b.createdAt ?? b.startAt;
+        return !d.isBefore(cutoff);
+      }).toList(),
       ExportScope.selectedDay =>
         widget.allBookings
             .where((b) => bookingActivityDate(b) == dayKey)
@@ -92,57 +111,96 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
     };
   }
 
-  String _fileTag() => switch (_scope) {
-    ExportScope.selectedDay =>
-      DateFormat('yyyy-MM-dd').format(widget.selectedDay),
-    ExportScope.selectedMonth =>
-      DateFormat('yyyy-MM').format(DateTime(_effectiveYear, widget.selectedMonth)),
-    ExportScope.selectedYear => '$_effectiveYear',
-    ExportScope.allTime => 'all-time',
-  };
-
-  Future<void> _saveCsvFile(BuildContext context, String csv, int count) async {
+  Future<void> _exportCsv(
+    BuildContext context, {
+    required String csv,
+    required int count,
+    required bool share,
+  }) async {
     if (_saving) return;
+    if (count == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No records to export for the selected range.'),
+          backgroundColor: kWarningAmber,
+        ),
+      );
+      return;
+    }
+
     setState(() => _saving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
     try {
-      await Clipboard.setData(ClipboardData(text: csv));
-      if (!kIsWeb) {
-        final fileName = 'trailgear_sales_${_fileTag()}.csv';
-        final targetDir = await Directory.systemTemp.createTemp('trailgear_csv_');
-        final file = File('${targetDir.path}${Platform.pathSeparator}$fileName');
-        await file.writeAsString(csv, flush: true);
-      }
-      if (context.mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Exported CSV report ($count records) and copied to clipboard.',
-            ),
-            backgroundColor: kSuccessGreen,
+      final fileName = CsvExporter.buildTimestampedFileName();
+      final result = share
+          ? await CsvExporter.shareCsv(fileName: fileName, csvContent: csv)
+          : await CsvExporter.saveToDownloads(
+              fileName: fileName,
+              csvContent: csv,
+            );
+      if (!context.mounted) return;
+      navigator.pop();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            result.shared
+                ? 'Opened share sheet for ${result.fileName} ($count records, saved to ${result.location}).'
+                : 'Saved ${result.fileName} to ${result.location} ($count records).',
           ),
-        );
-      }
-    } catch (_) {
-      if (context.mounted) {
-        Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Exported CSV report ($count records) to clipboard.'),
-            backgroundColor: kSuccessGreen,
-          ),
-        );
-      }
+          backgroundColor: kSuccessGreen,
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('CSV export failed: $error'),
+          backgroundColor: kAlertRed,
+        ),
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _copyCsv(BuildContext context, String csv, int count) async {
+    if (count == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No records to copy for the selected range.'),
+          backgroundColor: kWarningAmber,
+        ),
+      );
+      return;
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: csv));
+      if (!context.mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Copied $count records (CSV) to clipboard.'),
+          backgroundColor: kPineGreen,
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not copy CSV: $error'),
+          backgroundColor: kAlertRed,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final filtered = _filtered();
+    final hasRecords = filtered.isNotEmpty;
     final summary = SalesSummary.fromBookings(filtered);
-    final csv = buildBookingsCsv(filtered);
+    final csv = hasRecords ? buildBookingsCsv(filtered) : '';
     final monthLabel = DateFormat(
       'MMMM yyyy',
     ).format(DateTime(_effectiveYear, widget.selectedMonth));
@@ -161,6 +219,15 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Export range'),
                 items: [
+                  if (widget.reportingPeriodDays != null)
+                    DropdownMenuItem(
+                      value: ExportScope.reportingPeriod,
+                      child: Text(
+                        'Reporting Period (Last ${widget.reportingPeriodDays} days)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   DropdownMenuItem(
                     value: ExportScope.selectedDay,
                     child: Text(
@@ -203,7 +270,7 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: kLightGreen,
+                  color: hasRecords ? kLightGreen : const Color(0xFFFEF3C7),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: kStoneBorder),
                 ),
@@ -211,16 +278,20 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${summary.totalOrders} orders (${summary.completedOrders} completed) · Gross: ${formatPhp(summary.totalGrossSales)}',
-                      style: const TextStyle(
+                      hasRecords
+                          ? '${summary.totalOrders} orders (${summary.completedOrders} completed) · Gross: ${formatPhp(summary.totalGrossSales)}'
+                          : 'No booking records found for this period.',
+                      style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 13,
-                        color: kPineGreen,
+                        color: hasRecords ? kPineGreen : kTrailCharcoal,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Base: ${formatPhp(summary.baseRentalSales)} · Add-Ons: ${formatPhp(summary.addOnSales)}',
+                      hasRecords
+                          ? 'Base: ${formatPhp(summary.baseRentalSales)} · Add-Ons: ${formatPhp(summary.addOnSales)}'
+                          : 'Select another date range or period to export a CSV file.',
                       style: const TextStyle(
                         fontSize: 11.5,
                         color: kSlateMoss,
@@ -230,59 +301,67 @@ class _ExportSalesDialogState extends State<_ExportSalesDialog> {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
-              Container(
-                height: 150,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: kChalkWhite,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: kStoneBorder),
-                ),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    csv,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      color: kTrailCharcoal,
+              if (hasRecords) ...[
+                const SizedBox(height: 10),
+                Container(
+                  height: 150,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: kChalkWhite,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: kStoneBorder),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      csv,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        color: kTrailCharcoal,
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: _saving ? null : () => Navigator.pop(context),
           child: const Text('Close'),
         ),
-        OutlinedButton.icon(
-          onPressed: _saving
+        TextButton.icon(
+          onPressed: _saving || !hasRecords
               ? null
-              : () => _saveCsvFile(context, csv, filtered.length),
-          icon: const Icon(Icons.save_alt_outlined, size: 18),
-          label: const Text('Save CSV'),
+              : () => _copyCsv(context, csv, filtered.length),
+          icon: const Icon(Icons.copy_all_outlined, size: 17),
+          label: const Text('Copy CSV'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _saving || !hasRecords
+              ? null
+              : () => _exportCsv(
+                  context,
+                  csv: csv,
+                  count: filtered.length,
+                  share: true,
+                ),
+          icon: const Icon(Icons.share_outlined, size: 18),
+          label: const Text('Share CSV'),
         ),
         FilledButton.icon(
-          onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: csv));
-            if (context.mounted) {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Copied ${filtered.length} sales & order records (CSV) to clipboard.',
-                  ),
-                  backgroundColor: kPineGreen,
+          onPressed: _saving || !hasRecords
+              ? null
+              : () => _exportCsv(
+                  context,
+                  csv: csv,
+                  count: filtered.length,
+                  share: false,
                 ),
-              );
-            }
-          },
-          icon: const Icon(Icons.copy_all_outlined, size: 18),
-          label: const Text('Copy CSV'),
+          icon: const Icon(Icons.save_alt_outlined, size: 18),
+          label: Text(_saving ? 'Saving...' : 'Save CSV'),
         ),
       ],
     );

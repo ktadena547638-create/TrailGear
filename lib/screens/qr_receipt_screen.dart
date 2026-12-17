@@ -18,11 +18,14 @@ class QrReceiptScreen extends StatelessWidget {
   const QrReceiptScreen({
     required this.booking,
     this.bookings = const [],
+    this.currentUserUid,
     super.key,
   });
 
   final Booking booking;
   final List<Booking> bookings;
+  // Optional override for widget tests; defaults to FirebaseAuth.instance.currentUser?.uid.
+  final String? currentUserUid;
 
   List<Booking> get _allBookings => bookings.isEmpty ? [booking] : bookings;
 
@@ -31,9 +34,7 @@ class QrReceiptScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _allBookings.length == 1
-              ? 'Rental QR pass'
-              : 'Shared group QR pass',
+          _allBookings.length == 1 ? 'Rental QR Pass' : 'Group QR Pass',
         ),
         actions: [
           IconButton(
@@ -144,7 +145,9 @@ class QrReceiptScreen extends StatelessWidget {
             label: const Text('Rent another item'),
           ),
           if (_allBookings.any(
-            (item) => FirebaseAuth.instance.currentUser?.uid != item.renterUid,
+            (item) =>
+                (currentUserUid ?? FirebaseAuth.instance.currentUser?.uid) !=
+                item.renterUid,
           ))
             const Padding(
               padding: EdgeInsets.only(top: 10),
@@ -184,6 +187,7 @@ class QrReceiptScreen extends StatelessWidget {
             const SizedBox(height: 8),
             const Text(
               'TRAILGEAR GROUP PASS',
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: kPineGreen,
                 fontWeight: FontWeight.w900,
@@ -193,6 +197,9 @@ class QrReceiptScreen extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               '${items.length} items · ${first.hubName}',
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: kSlateMoss, fontSize: 13),
             ),
             const SizedBox(height: 14),
@@ -206,6 +213,7 @@ class QrReceiptScreen extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               'Group $groupId',
+              textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 12, color: kSlateMoss),
             ),
             const Divider(height: 24),
@@ -240,7 +248,7 @@ class QrReceiptScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '${item.rentalUnits} ${item.billingUnit == 'daily' ? 'day(s)' : 'hour(s)'} · ${formatReadableDateRange(item.startAt, item.endAt)}',
+                    '${item.rentalUnits} ${item.billingUnit == 'daily' ? (item.rentalUnits == 1 ? 'day' : 'days') : (item.rentalUnits == 1 ? 'hour' : 'hours')} · ${formatReadableDateRange(item.startAt, item.endAt)}',
                     style: const TextStyle(
                       fontSize: 12,
                       color: kSlateMoss,
@@ -410,6 +418,7 @@ class QrReceiptScreen extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(width: 8),
         Text(
           value,
           style: TextStyle(

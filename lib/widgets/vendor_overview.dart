@@ -148,8 +148,12 @@ class VendorOverview extends ConsumerWidget {
                   value: formatPhp(sales.addOnSales),
                 ),
                 _SummaryRow(
-                  label: 'Total Orders',
+                  label: 'Total Orders (All Statuses)',
                   value: '${sales.totalOrders}',
+                ),
+                _SummaryRow(
+                  label: 'Paid Orders (Revenue)',
+                  value: '${sales.revenueOrders}',
                 ),
                 _SummaryRow(
                   label: 'Completed Orders',
@@ -159,8 +163,13 @@ class VendorOverview extends ConsumerWidget {
                   label: 'Active / Pickup Orders',
                   value: '${sales.activeOrPickupOrders}',
                 ),
+                if (sales.cancelledOrFailedOrders > 0)
+                  _SummaryRow(
+                    label: 'Cancelled / Expired / Failed',
+                    value: '${sales.cancelledOrFailedOrders}',
+                  ),
                 _SummaryRow(
-                  label: 'Average Order Value',
+                  label: 'Average Order Value (Paid)',
                   value: formatPhp(sales.averageOrderValue),
                   isLast: true,
                 ),

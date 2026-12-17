@@ -437,6 +437,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                               selectedDay: _selectedDay,
                               selectedYear: _displayYear,
                               selectedMonth: _displayMonth,
+                              reportingPeriodDays: _periodDays,
                               includeAllTime: true,
                             ),
                             style: OutlinedButton.styleFrom(
@@ -1465,7 +1466,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                                 ),
                               ),
                               Text(
-                                '${gear.stockCount} units · ${gear.condition}',
+                                '${gear.stockCount} ${gear.stockCount == 1 ? 'unit' : 'units'} · ${gear.condition}',
                                 style: const TextStyle(
                                   fontSize: 12,
                                   color: kSlateMoss,
@@ -2131,7 +2132,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                     if (gear != null) ...[
                       const SizedBox(height: 4),
                       Text(
-                        '${gear.category} · ${gear.hubName} · ${gear.condition} · ${gear.stockCount} units',
+                        '${gear.category} · ${gear.hubName} · ${gear.condition} · ${gear.stockCount} ${gear.stockCount == 1 ? 'unit' : 'units'}',
                         style: const TextStyle(fontSize: 13, color: kSlateMoss),
                       ),
                       if (gear.specifications.trim().isNotEmpty) ...[
