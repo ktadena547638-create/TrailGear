@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../providers/auth_service_provider.dart';
+import '../providers/rental_cart_provider.dart';
 import '../providers/user_profile_provider.dart';
 import '../providers/user_profile_service_provider.dart';
 import '../theme/app_colors.dart';
@@ -22,6 +23,49 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _photoBusy = false;
+  bool _deleteBusy = false;
+
+  Future<void> _confirmDeleteAccount() async {
+    if (_deleteBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete my account?'),
+        content: const Text(
+          'This permanently deletes your TrailGear profile, notifications, and Firebase Auth login. This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: kAlertRed),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete My Account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deleteBusy = true);
+    try {
+      ref.read(rentalCartProvider.notifier).clear();
+      await ref.read(authServiceProvider).deleteCurrentAccount();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ErrorMapper.message(error)),
+            backgroundColor: kAlertRed,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deleteBusy = false);
+    }
+  }
 
   // Opens the photo sheet and immediately uploads or deletes the profile photo.
   Future<void> _openPhotoOptions(BuildContext context, bool hasPhoto) async {
@@ -297,30 +341,49 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           child: ListTile(
             leading: const Icon(Icons.receipt_long, color: kPineGreen),
             title: const Text('Receipt inbox'),
-            subtitle: const Text('Local itemized payment and return receipts'),
+            subtitle: const Text('Itemized payment and return receipts'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => context.push('/inbox'),
           ),
         ),
         const SizedBox(height: 16),
         OutlinedButton.icon(
-          onPressed: () async {
-            try {
-              await ref.read(authServiceProvider).signOut();
-            } catch (error) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      'Could not sign out: ${ErrorMapper.message(error)}',
-                    ),
-                  ),
-                );
-              }
-            }
-          },
+          onPressed: _deleteBusy
+              ? null
+              : () async {
+                  try {
+                    await ref.read(authServiceProvider).signOut();
+                  } catch (error) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Could not sign out: ${ErrorMapper.message(error)}',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                },
           icon: const Icon(Icons.logout),
           label: const Text('Sign out'),
+        ),
+        const SizedBox(height: 10),
+        TextButton.icon(
+          onPressed: _deleteBusy ? null : _confirmDeleteAccount,
+          style: TextButton.styleFrom(foregroundColor: kAlertRed),
+          icon: _deleteBusy
+              ? const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: kAlertRed,
+                  ),
+                )
+              : const Icon(Icons.delete_forever_outlined),
+          label: Text(
+            _deleteBusy ? 'Deleting account...' : 'Delete My Account',
+          ),
         ),
       ],
     );

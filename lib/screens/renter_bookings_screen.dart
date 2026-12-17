@@ -13,6 +13,7 @@ import '../utils/currency.dart';
 import '../utils/date_format.dart';
 import '../utils/error_mapper.dart';
 import '../widgets/booking_manage_button.dart';
+import '../widgets/cancel_booking_dialog.dart';
 import '../widgets/gear_thumbnail.dart';
 import '../widgets/rental_countdown.dart';
 import '../widgets/review_action_button.dart';
@@ -204,9 +205,60 @@ class RenterBookingsScreen extends ConsumerWidget {
                                 ),
                               ],
                             ),
-                            if (booking.status == BookingStatus.pending ||
-                                booking.status == BookingStatus.paid ||
-                                booking.status == BookingStatus.active) ...[
+                            if (isCancellableBooking(booking)) ...[
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: SizedBox(
+                                      height: 44,
+                                      child: BookingManageButton(
+                                        booking: booking,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: SizedBox(
+                                      height: 44,
+                                      child: OutlinedButton.icon(
+                                        onPressed: () => showCancelBookingFlow(
+                                          context,
+                                          ref,
+                                          bookings: [booking],
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: kAlertRed,
+                                          side: const BorderSide(
+                                            color: kAlertRed,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                        ),
+                                        icon: const Icon(
+                                          Icons.cancel_outlined,
+                                          size: 18,
+                                        ),
+                                        label: const FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            'Cancel Booking',
+                                            maxLines: 1,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ] else if (booking.status ==
+                                BookingStatus.active) ...[
                               const SizedBox(height: 12),
                               SizedBox(
                                 height: 44,

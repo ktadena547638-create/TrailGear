@@ -19,8 +19,8 @@ class VendorQueueCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isPaid = booking.status == BookingStatus.paid;
-    final isActive = booking.status == BookingStatus.active;
+    final isForPickup = isForPickupBooking(booking);
+    final isActive = isInUseBooking(booking);
     final isAdmin =
         ref.watch(userProfileProvider).asData?.value['role'] == 'admin';
     return Card(
@@ -74,7 +74,7 @@ class VendorQueueCard extends ConsumerWidget {
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
-                  if (isPaid && isAdmin)
+                  if (isForPickup && isAdmin)
                     FilledButton(
                       onPressed: () =>
                           showRentalHandoverSheet(context, booking),
@@ -92,7 +92,7 @@ class VendorQueueCard extends ConsumerWidget {
                         style: TextStyle(fontSize: 12),
                       ),
                     )
-                  else if (isPaid)
+                  else if (isForPickup)
                     const Text(
                       'Scan QR at counter',
                       style: TextStyle(

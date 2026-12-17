@@ -3,7 +3,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
-import '../config/env.dart';
 import '../theme/app_colors.dart';
 import '../utils/currency.dart';
 
@@ -72,9 +71,7 @@ class ReceiptInboxScreen extends StatelessWidget {
               final type = data['type'] == 'return'
                   ? 'Return receipt'
                   : data['type'] == 'adjustment'
-                  ? 'Local adjustment simulation'
-                  : Env.useSimulatedPayments || data['noMoneyMoved'] == true
-                  ? 'Simulated payment receipt'
+                  ? 'Booking adjustment receipt'
                   : 'Payment receipt';
               final items = data['items'] as List<dynamic>? ?? const [];
               return Card(
@@ -116,14 +113,6 @@ class ReceiptInboxScreen extends StatelessWidget {
                         Text(
                           '${data['rentalUnits'] ?? ''} ${data['billingUnit'] == 'daily' ? 'day(s)' : 'hour(s)'} · agreed rate ${formatPhp((data['agreedRate'] as num? ?? 0))}',
                           style: const TextStyle(color: kSlateMoss),
-                        ),
-                      if (Env.useSimulatedPayments || data['noMoneyMoved'] == true)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 6),
-                          child: Text(
-                            'Simulated transaction — no real money moved.',
-                            style: TextStyle(color: kSlateMoss, fontSize: 12),
-                          ),
                         ),
                       const Divider(height: 20),
                       for (final item in items)

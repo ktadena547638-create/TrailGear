@@ -30,12 +30,16 @@ Future<void> showFleetStatusDrilldownSheet(
       filter == FleetStatusFilter.forPickup || filter == FleetStatusFilter.inUse;
 
   final filteredBookings = isBookingList
-      ? bookings.where((b) {
+      ? (bookings.where((b) {
           if (filter == FleetStatusFilter.forPickup) {
-            return b.status == BookingStatus.paid;
+            return isForPickupBooking(b);
           }
-          return b.status == BookingStatus.active;
+          return isInUseBooking(b);
         }).toList()
+        ..sort(
+          (a, b) =>
+              (b.createdAt ?? b.startAt).compareTo(a.createdAt ?? a.startAt),
+        ))
       : const <Booking>[];
 
   final filteredGears = !isBookingList

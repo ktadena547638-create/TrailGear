@@ -3,8 +3,9 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../config/env.dart';
+import '../models/booking_slot.dart';
 import '../models/gear_item.dart';
+import '../providers/gear_bookings_provider.dart';
 import '../providers/gear_service_provider.dart';
 import '../providers/hubs_provider.dart';
 import '../providers/rental_cart_provider.dart';
@@ -61,6 +62,17 @@ class GearDetailsSheet extends ConsumerWidget {
     final hub = hubs.where((h) => h.id == gear.hubId).firstOrNull;
     final hubActive = hub?.isActive ?? true;
     final canReserve = gear.canBeRented && hubActive;
+    final slots = ref.watch(gearBookingsProvider(gear.id)).asData?.value;
+    final now = DateTime.now();
+    final canUseNow =
+        canReserve &&
+        slots != null &&
+        hasAvailableBookingCapacity(
+          startAt: now,
+          endAt: now.add(const Duration(hours: 1)),
+          slots: slots,
+          capacity: gear.stockCapacity ?? gear.stockCount,
+        );
 
     final ratingLabel = gear.reviewCount == 0
         ? 'No reviews yet'
@@ -424,55 +436,49 @@ class GearDetailsSheet extends ConsumerWidget {
                         ),
                       ],
                     )
-                  : Row(
-                      children: [
-                        if (Env.useSimulatedPayments) ...[
-                          Expanded(
-                            child: SizedBox(
-                              height: 44,
-                              child: OutlinedButton.icon(
-                                onPressed: canReserve
-                                    ? () {
-                                        final error = ref
-                                            .read(rentalCartProvider.notifier)
-                                            .addGear(gear);
-                                        Navigator.pop(sheetContext);
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  error ??
-                                                      '${gear.name} added to cart.',
-                                                ),
-                                              ),
-                                            );
-                                      }
-                                    : null,
-                                icon: const Icon(
-                                  Icons.add_shopping_cart_outlined,
-                                  size: 18,
-                                ),
-                                label: const Text('Add to Cart'),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                        ],
-                        Expanded(
-                          child: SizedBox(
-                            height: 44,
-                            child: FilledButton(
-                              onPressed: canReserve
-                                  ? () {
-                                      Navigator.pop(sheetContext);
-                                      context.push('/booking', extra: gear);
-                                    }
-                                  : null,
-                              child: const Text('Reserve Now'),
-                            ),
-                          ),
+                  : SizedBox(
+                      width: double.infinity,
+                      height: 44,
+                      child: FilledButton.icon(
+                        onPressed: canReserve
+                            ? () {
+                                final mode = canUseNow ? 'use_now' : 'reserve';
+                                final error = ref
+                                    .read(rentalCartProvider.notifier)
+                                    .addGear(gear, initialScheduleMode: mode);
+                                final router = GoRouter.maybeOf(context);
+                                final messenger = ScaffoldMessenger.of(context);
+                                Navigator.pop(sheetContext);
+                                messenger.hideCurrentSnackBar();
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    duration: const Duration(seconds: 3),
+                                    content: Text(
+                                      error ??
+                                          (canUseNow
+                                              ? '${gear.name} added to cart.'
+                                              : '${gear.name} added to cart (Reserve — unavailable right now).'),
+                                    ),
+                                    action: SnackBarAction(
+                                      label: 'View Cart',
+                                      onPressed: () {
+                                        if (router != null) {
+                                          router.push('/cart');
+                                        } else if (context.mounted) {
+                                          context.push('/cart');
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                );
+                              }
+                            : null,
+                        icon: const Icon(
+                          Icons.add_shopping_cart_outlined,
+                          size: 18,
                         ),
-                      ],
+                        label: const Text('Add to Cart'),
+                      ),
                     ),
             ),
           ],

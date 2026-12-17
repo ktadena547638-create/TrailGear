@@ -25,6 +25,7 @@ import '../utils/sales_metrics.dart';
 import '../widgets/dialogs/hub_editor_dialog.dart';
 import '../widgets/export_sales_dialog.dart';
 import '../widgets/fleet_drilldown_sheet.dart';
+import '../widgets/gear_details_sheet.dart';
 import '../widgets/gear_reviews_panel.dart';
 import '../widgets/gear_thumbnail.dart';
 import '../widgets/hub_map.dart';
@@ -48,9 +49,12 @@ class AdminDashboardScreen extends ConsumerStatefulWidget {
 class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   int _periodDays = 30;
   late Future<Map<String, dynamic>> _dashboard;
+  late final Stream<List<Map<String, dynamic>>> _usersStream;
   String _selectedHubId = '';
   String _userSearch = '';
   String _roleFilter = 'all';
+  String _hubSearch = '';
+  final TextEditingController _hubSearchController = TextEditingController();
   bool _didBackfillPublicIds = false;
   late DateTime _selectedDay;
   late int _displayYear;
@@ -64,6 +68,13 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     _displayYear = now.year;
     _displayMonth = now.month;
     _dashboard = ref.read(adminServiceProvider).getDashboard(_periodDays);
+    _usersStream = ref.read(adminServiceProvider).watchUsers();
+  }
+
+  @override
+  void dispose() {
+    _hubSearchController.dispose();
+    super.dispose();
   }
 
   // Reloads usage and condition analytics for the chosen day range (7, 30, or 90 days).
@@ -561,7 +572,6 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
   Widget _buildUsersTab() {
     final hubs = ref.watch(hubsProvider).asData?.value ?? const <Hub>[];
     final hubNames = {for (final h in hubs) h.id: h.name};
-    final usersStream = ref.read(adminServiceProvider).watchUsers();
 
     return Column(
       children: [
@@ -578,7 +588,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         ),
         Expanded(
           child: StreamBuilder<List<Map<String, dynamic>>>(
-            stream: usersStream,
+            stream: _usersStream,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
                 return Center(
@@ -704,14 +714,25 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                   final photoUrl = user['selfieUrl'] as String?;
 
                   return Card(
-                    color: kPureWhite,
+                    color: isBlacklisted
+                        ? kAlertRed.withValues(alpha: 0.04)
+                        : kPureWhite,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(
+                        color: isBlacklisted
+                            ? kAlertRed.withValues(alpha: 0.45)
+                            : kStoneBorder,
+                      ),
+                    ),
                     margin: const EdgeInsets.only(bottom: 10),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
+                        horizontal: 12,
                         vertical: 12,
                       ),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           ProfileAvatar(
                             name: name,
@@ -723,21 +744,22 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Row(
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
-                                    Flexible(
-                                      child: Text(
-                                        name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 15,
-                                        ),
+                                    Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 15,
+                                        color: kTrailCharcoal,
                                       ),
                                     ),
-                                    if (publicId.isNotEmpty) ...[
-                                      const SizedBox(width: 6),
+                                    if (publicId.isNotEmpty)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 7,
@@ -757,16 +779,14 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                                           ),
                                         ),
                                       ),
-                                    ],
-                                    if (isBlacklisted) ...[
-                                      const SizedBox(width: 6),
+                                    if (isBlacklisted)
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 7,
                                           vertical: 2,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: kAlertRed.withValues(alpha: 0.12),
+                                          color: kAlertRed,
                                           borderRadius: BorderRadius.circular(10),
                                         ),
                                         child: const Text(
@@ -774,11 +794,10 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                                           style: TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
-                                            color: kAlertRed,
+                                            color: kPureWhite,
                                           ),
                                         ),
                                       ),
-                                    ],
                                   ],
                                 ),
                                 const SizedBox(height: 3),
@@ -815,6 +834,14 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                           const SizedBox(width: 8),
                           OutlinedButton(
                             onPressed: () => _openManageUserSheet(user, hubs),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              minimumSize: const Size(0, 36),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             child: const Text('Manage'),
                           ),
                         ],
@@ -927,10 +954,12 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                 isBlacklisted: nextValue,
                 currentAdminUid: currentAdminUid,
               );
-              setSheetState(() {
-                isBlacklisted = nextValue;
-                busy = false;
-              });
+              if (sheetContext.mounted) {
+                setSheetState(() {
+                  isBlacklisted = nextValue;
+                  busy = false;
+                });
+              }
               if (mounted) {
                 ScaffoldMessenger.of(this.context).showSnackBar(
                   SnackBar(
@@ -943,7 +972,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                 );
               }
             } catch (error) {
-              setSheetState(() => busy = false);
+              if (sheetContext.mounted) {
+                setSheetState(() => busy = false);
+              }
               if (mounted) {
                 ScaffoldMessenger.of(this.context).showSnackBar(
                   SnackBar(
@@ -962,7 +993,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               builder: (dialogContext) => AlertDialog(
                 title: const Text('Remove account?'),
                 content: Text(
-                  'This will delete $name\'s profile from TrailGear and block their access. This cannot be undone.',
+                  'This deletes $name\'s TrailGear profile and notifications. On the free Spark plan, full login-email deletion requires Firebase Console → Authentication → Users (or an optional Cloud Function backend); otherwise signing in again creates a fresh renter profile. To block them from signing back in, use "Blacklist account" instead.',
                 ),
                 actions: [
                   TextButton(
@@ -978,6 +1009,7 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               ),
             );
             if (confirmed != true) return;
+            if (!sheetContext.mounted) return;
             setSheetState(() => busy = true);
             try {
               await ref.read(adminServiceProvider).removeUserAccount(
@@ -991,7 +1023,9 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                 );
               }
             } catch (error) {
-              setSheetState(() => busy = false);
+              if (sheetContext.mounted) {
+                setSheetState(() => busy = false);
+              }
               if (mounted) {
                 ScaffoldMessenger.of(this.context).showSnackBar(
                   SnackBar(
@@ -1039,21 +1073,21 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 17,
-                                      ),
+                                  Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 17,
                                     ),
                                   ),
-                                  if (publicId.isNotEmpty) ...[
-                                    const SizedBox(width: 6),
+                                  if (publicId.isNotEmpty)
                                     Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 8,
@@ -1072,7 +1106,25 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                                         ),
                                       ),
                                     ),
-                                  ],
+                                  if (isBlacklisted)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: kAlertRed,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: const Text(
+                                        'Blacklisted',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: kPureWhite,
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
                               if (username.isNotEmpty || email.isNotEmpty)
@@ -1156,11 +1208,14 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(
-                        isBlacklisted
+                        isSelf
+                            ? 'Your own admin account cannot be blacklisted'
+                            : isBlacklisted
                             ? 'Suspended — cannot sign in or access TrailGear'
                             : 'Active — normal access allowed',
                       ),
-                      activeThumbColor: kAlertRed,
+                      activeThumbColor: kPureWhite,
+                      activeTrackColor: kAlertRed,
                       value: isBlacklisted,
                       onChanged: (busy || isSelf) ? null : toggleBlacklist,
                     ),
@@ -1178,6 +1233,8 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                         isSelf
                             ? 'Cannot remove own admin account'
                             : 'Remove Account',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],
@@ -1202,6 +1259,17 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
         ),
       ),
       data: (hubs) {
+        final query = _hubSearch.trim().toLowerCase();
+        final filteredHubs = query.isEmpty
+            ? hubs
+            : hubs.where((hub) {
+                final statusText =
+                    '${hub.status.toLowerCase()} ${hub.statusLabel.toLowerCase()}${hub.isActive ? '' : ' paused'}';
+                return hub.name.toLowerCase().contains(query) ||
+                    hub.address.toLowerCase().contains(query) ||
+                    statusText.contains(query);
+              }).toList();
+
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 32),
           children: [
@@ -1209,6 +1277,36 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
               onPressed: _createHub,
               icon: const Icon(Icons.add_location_alt_outlined),
               label: const Text('Add rental hub'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _hubSearchController,
+              onChanged: (value) => setState(() => _hubSearch = value),
+              decoration: InputDecoration(
+                hintText: 'Search hubs by name, address, or status',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _hubSearch.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _hubSearchController.clear();
+                          setState(() => _hubSearch = '');
+                        },
+                        icon: const Icon(Icons.close),
+                      )
+                    : null,
+                filled: true,
+                fillColor: kPureWhite,
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: kStoneBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: kStoneBorder),
+                ),
+              ),
             ),
             const SizedBox(height: 14),
             if (hubs.isEmpty)
@@ -1218,8 +1316,18 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                   child: Text('No hubs yet. Add your first Davao City hub.'),
                 ),
               )
+            else if (filteredHubs.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(
+                  child: Text(
+                    'No hubs match your search.',
+                    style: TextStyle(color: kSlateMoss),
+                  ),
+                ),
+              )
             else
-              for (final hub in hubs)
+              for (final hub in filteredHubs)
                 Card(
                   color: kPureWhite,
                   margin: const EdgeInsets.only(bottom: 10),
@@ -2073,6 +2181,17 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
     required GearItem? gear,
     required List<Booking> allBookings,
   }) async {
+    if (gear == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('This gear item is no longer available.'),
+          ),
+        );
+      }
+      return;
+    }
+
     final gearBookings = allBookings
         .where((b) => b.gearId == gearId)
         .toList()
@@ -2116,36 +2235,52 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                   children: [
                     GearThumbnail(
-                      photoUrl: gear?.photoUrl,
-                      fallbackIcon: gear?.icon ?? Icons.terrain,
+                      photoUrl: gear.photoUrl,
+                      fallbackIcon: gear.icon,
                       isDetailView: true,
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      gear?.name ?? fallbackName,
+                      gear.name.trim().isEmpty ? fallbackName : gear.name,
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
                         color: kTrailCharcoal,
                       ),
                     ),
-                    if (gear != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '${gear.category} · ${gear.hubName} · ${gear.condition} · ${gear.stockCount} ${gear.stockCount == 1 ? 'unit' : 'units'}',
+                      style: const TextStyle(fontSize: 13, color: kSlateMoss),
+                    ),
+                    if (gear.specifications.trim().isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(
-                        '${gear.category} · ${gear.hubName} · ${gear.condition} · ${gear.stockCount} ${gear.stockCount == 1 ? 'unit' : 'units'}',
-                        style: const TextStyle(fontSize: 13, color: kSlateMoss),
-                      ),
-                      if (gear.specifications.trim().isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Specs: ${gear.specifications.trim()}',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: kSlateMoss,
-                          ),
+                        'Specs: ${gear.specifications.trim()}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: kSlateMoss,
                         ),
-                      ],
+                      ),
                     ],
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          if (mounted) {
+                            showGearDetailsSheet(
+                              context,
+                              gear,
+                              isManageView: true,
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.tune_outlined, size: 18),
+                        label: const Text('Manage Gear'),
+                      ),
+                    ),
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -2165,15 +2300,13 @@ class _AdminDashboardScreenState extends ConsumerState<AdminDashboardScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    if (gear != null) ...[
-                      CustomerReviewsCard(
-                        gearId: gear.id,
-                        gearName: gear.name,
-                        averageRating: gear.averageRating,
-                        reviewCount: gear.reviewCount,
-                      ),
-                      const SizedBox(height: 16),
-                    ],
+                    CustomerReviewsCard(
+                      gearId: gear.id,
+                      gearName: gear.name,
+                      averageRating: gear.averageRating,
+                      reviewCount: gear.reviewCount,
+                    ),
+                    const SizedBox(height: 16),
                     const Text(
                       'Recent Rental History',
                       style: TextStyle(

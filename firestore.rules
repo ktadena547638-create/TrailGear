@@ -152,7 +152,9 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'username', 'phone', 'bio',
           'selfieUrl', 'selfiePublicId', 'role', 'assignedHubId',
           'publicId', 'isBlacklisted', 'status', 'isDeleted',
-          'fcmToken', 'fcmTokenUpdatedAt', 'createdAt', 'updatedAt'
+          'profileCompleted', 'fcmToken', 'fcmTokenUpdatedAt',
+          'notificationsClearedAt', 'profileCreatedAt', 'createdAt',
+          'updatedAt'
         ])
         && isValidOptionalString(data, 'uid', 128)
         && isValidOptionalString(data, 'email', 320)
@@ -166,6 +168,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'status', 32)
         && (!('isBlacklisted' in data) || data.isBlacklisted is bool)
         && (!('isDeleted' in data) || data.isDeleted is bool)
+        && (!('profileCompleted' in data) || data.profileCompleted is bool)
         && (!('role' in data) || data.role in ['renter', 'staff', 'vendor', 'admin'])
         && (
           !('assignedHubId' in data)
@@ -176,6 +179,16 @@ service cloud.firestore {
           !('fcmToken' in data)
           || data.fcmToken == null
           || (data.fcmToken is string && data.fcmToken.size() <= 512)
+        )
+        && (
+          !('notificationsClearedAt' in data)
+          || data.notificationsClearedAt == null
+          || data.notificationsClearedAt is timestamp
+        )
+        && (
+          !('profileCreatedAt' in data)
+          || data.profileCreatedAt == null
+          || data.profileCreatedAt is timestamp
         );
     }
 
@@ -332,11 +345,17 @@ service cloud.firestore {
             && request.resource.data.keys().hasOnly([
               'uid', 'email', 'displayName', 'username', 'phone', 'bio',
               'selfieUrl', 'selfiePublicId', 'role', 'publicId', 'status',
-              'fcmToken', 'fcmTokenUpdatedAt', 'createdAt', 'updatedAt'
+              'profileCompleted', 'fcmToken', 'fcmTokenUpdatedAt',
+              'notificationsClearedAt', 'profileCreatedAt', 'createdAt',
+              'updatedAt'
             ])
             && (
               !request.resource.data.keys().hasAny(['uid'])
               || request.resource.data.uid == uid
+            )
+            && (
+              !request.resource.data.keys().hasAny(['status'])
+              || request.resource.data.status == 'active'
             )
             && (
               !request.resource.data.keys().hasAny(['role'])
@@ -355,11 +374,13 @@ service cloud.firestore {
           isAdmin()
           || (
             isOwner(uid)
+            && isNotBlacklisted()
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly([
                 'uid', 'email', 'displayName', 'username', 'phone', 'bio',
-                'selfieUrl', 'selfiePublicId', 'role', 'publicId', 'fcmToken',
-                'fcmTokenUpdatedAt', 'updatedAt'
+                'selfieUrl', 'selfiePublicId', 'role', 'publicId',
+                'profileCompleted', 'fcmToken', 'fcmTokenUpdatedAt',
+                'notificationsClearedAt', 'profileCreatedAt', 'updatedAt'
               ])
             && (
               !request.resource.data.diff(resource.data).affectedKeys()
@@ -387,7 +408,12 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isOwner(uid) || isAdmin();
+      allow delete: if isAdmin()
+        || (
+          isOwner(uid)
+          && resource.data.get('isBlacklisted', false) != true
+          && resource.data.get('status', 'active') != 'blacklisted'
+        );
     }
 
     // Restricts server time sync documents to their owning user.
@@ -558,6 +584,19 @@ service cloud.firestore {
             request.resource.data.status != 'active'
             || resource.data.get('status', '') == 'active'
           )
+          && (
+            request.resource.data.status != 'cancelled'
+            || resource.data.get('status', '') in [
+              'pending',
+              'pending_payment',
+              'awaiting_qr',
+              'awaiting_qr_scan',
+              'paid',
+              'ready_for_pickup',
+              'approved',
+              'reserved'
+            ]
+          )
         )
         || (
           signedIn()
@@ -716,7 +755,15 @@ service cloud.firestore {
         && request.resource.data.readBy is list
         && request.resource.data.readBy.size() <= 1000;
 
-      allow delete: if isAdmin();
+      allow delete: if isAdmin()
+        || (
+          signedIn()
+          && isNotBlacklisted()
+          && (
+            resource.data.get('targetUserId', '') == request.auth.uid
+            || resource.data.get('targetUid', '') == request.auth.uid
+          )
+        );
     }
   }
 }

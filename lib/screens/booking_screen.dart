@@ -402,9 +402,7 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
                     TextButton.icon(
                       onPressed: _selectDate,
                       icon: const Icon(Icons.calendar_month),
-                      label: Text(
-                        '${_day.year}-${_day.month.toString().padLeft(2, '0')}-${_day.day.toString().padLeft(2, '0')}',
-                      ),
+                      label: Text(formatReadableDate(_day)),
                     ),
                   ],
                 ),

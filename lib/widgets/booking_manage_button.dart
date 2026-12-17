@@ -10,6 +10,7 @@ import '../providers/gear_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/currency.dart';
 import '../utils/error_mapper.dart';
+import 'cancel_booking_dialog.dart';
 import 'duration_wheel_picker.dart';
 
 // Opens a reschedule or cancellation dialog and previews any price adjustment before saving.
@@ -48,6 +49,10 @@ class _BookingManageButtonState extends ConsumerState<BookingManageButton> {
       ),
     );
     if (input == null || !mounted) return;
+    if (input.mode == 'cancel') {
+      await showCancelBookingFlow(context, ref, bookings: [booking]);
+      return;
+    }
     setState(() => _busy = true);
     try {
       final service = ref.read(bookingServiceProvider);
@@ -64,11 +69,11 @@ class _BookingManageButtonState extends ConsumerState<BookingManageButton> {
       final message = input.mode == 'cancel'
           ? adjustment == 0
                 ? 'Cancel this booking and release its reservation? No payment will be refunded because it is still unpaid.'
-                : 'Cancel this booking? A local simulated refund of ${formatPhp(adjustment.abs())} will be recorded. No money moves in this demo.'
+                : 'Cancel this booking? A refund of ${formatPhp(adjustment.abs())} will be recorded.'
           : adjustment > 0
-          ? 'The new total is ${formatPhp(preview['newTotal'] as num)}. The added charge is ${formatPhp(adjustment)}. This local demo records a simulation only; no money moves.'
+          ? 'The new total is ${formatPhp(preview['newTotal'] as num)}. Additional charge: ${formatPhp(adjustment)}.'
           : adjustment < 0
-          ? 'The new total is ${formatPhp(preview['newTotal'] as num)}. A local simulated refund of ${formatPhp(adjustment.abs())} will be recorded. No money moves in this demo.'
+          ? 'The new total is ${formatPhp(preview['newTotal'] as num)}. Refund amount: ${formatPhp(adjustment.abs())}.'
           : isPending
           ? 'The updated amount due at checkout will be ${formatPhp(preview['newTotal'] as num)}. No payment has been made yet.'
           : 'Update this booking to ${formatPhp(preview['newTotal'] as num)}?';
@@ -101,13 +106,12 @@ class _BookingManageButtonState extends ConsumerState<BookingManageButton> {
         startAt: input.startAt,
       );
       if (!mounted) return;
-      final simulated = result['noMoneyMoved'] == true;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             result['status'] == 'cancelled'
-                ? 'Booking canceled${simulated ? '. Local refund simulation recorded; no money moved.' : '.'}'
-                : 'Booking updated${simulated ? '. Local adjustment simulation recorded; no money moved.' : '.'}',
+                ? 'Booking canceled.'
+                : 'Booking updated.',
           ),
         ),
       );
@@ -221,6 +225,10 @@ class _BookingChangeDialogState extends State<_BookingChangeDialog> {
     final selectedTime = await showTimePicker(
       context: context,
       initialTime: TimeOfDay.fromDateTime(_startAt),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
     if (selectedTime == null || !mounted) return;
     setState(() {

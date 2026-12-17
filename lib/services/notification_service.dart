@@ -25,6 +25,113 @@ class NotificationService {
   final FirebaseMessaging _messaging;
   bool _initialized = false;
   static final Set<String> _notifiedOverdueIds = <String>{};
+  static final Map<String, Set<String>> _seenIdsByUid =
+      <String, Set<String>>{};
+  static final Set<String> _primedUids = <String>{};
+
+  /// Records a notification ID as already shown so stream listeners do not re-pop it.
+  static void markPopupShown(String uid, String notificationId) {
+    if (uid.isEmpty || notificationId.isEmpty) return;
+    _seenIdsByUid.putIfAbsent(uid, () => <String>{}).add(notificationId);
+  }
+
+  /// Clears popup deduplication state for a specific user (e.g. sign-out or account removal).
+  static void clearPopupTrackingForUser(String uid) {
+    if (uid.isEmpty) return;
+    _seenIdsByUid.remove(uid);
+    _primedUids.remove(uid);
+  }
+
+  /// Deletes all per-user notification documents targeted at [uid].
+  Future<void> purgeUserNotifications(String uid) async {
+    if (uid.isEmpty) return;
+    try {
+      final firestore = FirebaseFirestore.instance;
+      final collection = firestore.collection('notifications');
+      final byUserId = await collection
+          .where('targetUserId', isEqualTo: uid)
+          .get();
+      final byUid = await collection.where('targetUid', isEqualTo: uid).get();
+      final refs = <String, DocumentReference<Map<String, dynamic>>>{
+        for (final doc in byUserId.docs) doc.id: doc.reference,
+        for (final doc in byUid.docs) doc.id: doc.reference,
+      };
+      if (refs.isEmpty) return;
+      final allRefs = refs.values.toList();
+      for (var i = 0; i < allRefs.length; i += 400) {
+        final batch = firestore.batch();
+        final chunk = allRefs.skip(i).take(400);
+        for (final ref in chunk) {
+          batch.delete(ref);
+        }
+        await batch.commit();
+      }
+    } catch (_) {
+      // Never block auth or account-removal flows if cleanup fails.
+    }
+  }
+
+  /// Clears popup deduplication state; intended for unit tests only.
+  @visibleForTesting
+  static void resetPopupTrackingForTests() {
+    _seenIdsByUid.clear();
+    _primedUids.clear();
+  }
+
+  /// Returns only newly arrived unread notifications after the initial stream snapshot.
+  static List<Map<String, dynamic>> collectNewUnreadPopups(
+    String uid,
+    List<Map<String, dynamic>> items,
+  ) {
+    if (uid.isEmpty) return const [];
+    final seen = _seenIdsByUid.putIfAbsent(uid, () => <String>{});
+    if (!_primedUids.contains(uid)) {
+      for (final item in items) {
+        final id = item['id'] as String? ?? '';
+        if (id.isNotEmpty) seen.add(id);
+      }
+      _primedUids.add(uid);
+      return const [];
+    }
+    final newlyArrived = <Map<String, dynamic>>[];
+    for (final item in items) {
+      final id = item['id'] as String? ?? '';
+      if (id.isEmpty || !seen.add(id)) continue;
+      final readBy = item['readBy'] as List<dynamic>? ?? const [];
+      if (readBy.contains(uid)) continue;
+      newlyArrived.add(item);
+    }
+    return newlyArrived;
+  }
+
+  /// Shows an immediate local heads-up notification for live in-app events.
+  Future<void> showInstantNotification({
+    required String id,
+    required String title,
+    required String body,
+  }) async {
+    if (kIsWeb) return;
+    try {
+      await initialize();
+      await _local.show(
+        id.hashCode & 0x7fffffff,
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'rental_alerts',
+            'Rental alerts',
+            channelDescription: 'TrailGear rental status and timer alerts',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    } catch (_) {
+      // Never block UI flows if local notification plugin is unavailable (e.g. tests).
+    }
+  }
 
   // Sets up local notification channels, permissions, and foreground push listeners.
   Future<void> initialize() async {
@@ -245,11 +352,22 @@ class NotificationService {
     }
   }
 
+  bool _isAfterClearedAt(
+    Map<String, dynamic> item,
+    DateTime? notificationsClearedAt,
+  ) {
+    if (notificationsClearedAt == null) return true;
+    final ts = item['createdAt'];
+    if (ts is! Timestamp) return true;
+    return ts.toDate().isAfter(notificationsClearedAt);
+  }
+
   /// Streams recent system notifications scoped strictly to the signed-in user's role.
   Stream<List<Map<String, dynamic>>> watchSystemNotifications({
     required String role,
     required String uid,
     String? assignedHubId,
+    DateTime? notificationsClearedAt,
   }) {
     final rawRole = role.trim().toLowerCase();
     final normalizedRole = rawRole == 'vendor' ? 'staff' : rawRole;
@@ -263,6 +381,18 @@ class NotificationService {
           .map(
             (snapshot) => snapshot.docs
                 .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
+                .where((item) {
+                  if (!_isAfterClearedAt(item, notificationsClearedAt)) {
+                    return false;
+                  }
+                  final scope = normalizeScope(
+                    item['targetRole'] as String? ?? 'all',
+                  );
+                  if (scope != 'renter_only') return true;
+                  final targetUid =
+                      (item['targetUserId'] ?? item['targetUid']) as String?;
+                  return targetUid == uid;
+                })
                 .toList(),
           );
     }
@@ -287,6 +417,9 @@ class NotificationService {
             final list = snapshot.docs
                 .map((doc) => <String, dynamic>{'id': doc.id, ...doc.data()})
                 .where((item) {
+                  if (!_isAfterClearedAt(item, notificationsClearedAt)) {
+                    return false;
+                  }
                   final scope = normalizeScope(
                     item['targetRole'] as String? ?? 'all',
                   );
@@ -322,7 +455,26 @@ class NotificationService {
         ...broadcastMap,
         ...personalMap,
       };
-      final list = combined.values.toList();
+      final list = combined.values
+          .where((item) {
+            if (!_isAfterClearedAt(item, notificationsClearedAt)) return false;
+            final scope = normalizeScope(
+              item['targetRole'] as String? ?? 'all',
+            );
+            if (scope == 'admin_only' ||
+                scope == 'admin_staff' ||
+                scope == 'staff' ||
+                scope == 'vendor') {
+              return false;
+            }
+            if (scope == 'renter_only') {
+              final targetUid =
+                  (item['targetUserId'] ?? item['targetUid']) as String?;
+              return targetUid == uid;
+            }
+            return true;
+          })
+          .toList();
       _sortNewestFirst(list);
       if (!controller.isClosed) controller.add(list);
     }

@@ -141,6 +141,16 @@ class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen>
       if (parsed.groupId != null) {
         var group = await service.getBookingsByGroup(parsed.groupId!);
         if (group.isNotEmpty) {
+          if (group.every((b) => b.status == BookingStatus.cancelled)) {
+            if (!mounted) return;
+            setState(() {
+              _message = 'This booking was cancelled by the renter.';
+              _loadingBooking = false;
+              _isHandlingScan = false;
+            });
+            await _startCameraSafely();
+            return;
+          }
           final pendingIds = group
               .where((b) => b.status == BookingStatus.pending)
               .map((b) => b.id)
@@ -167,6 +177,16 @@ class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen>
       // Try single booking first, then fall back to group ID lookup for manual entry.
       try {
         var booking = await service.getById(lookupId);
+        if (booking.status == BookingStatus.cancelled) {
+          if (!mounted) return;
+          setState(() {
+            _message = 'This booking was cancelled by the renter.';
+            _loadingBooking = false;
+            _isHandlingScan = false;
+          });
+          await _startCameraSafely();
+          return;
+        }
         if (booking.status == BookingStatus.pending) {
           await service.verifyPaymentOnQrScan([booking.id]);
           booking = await service.getById(lookupId);
@@ -181,6 +201,16 @@ class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen>
       } catch (_) {
         var group = await service.getBookingsByGroup(lookupId);
         if (group.isEmpty) rethrow;
+        if (group.every((b) => b.status == BookingStatus.cancelled)) {
+          if (!mounted) return;
+          setState(() {
+            _message = 'This booking was cancelled by the renter.';
+            _loadingBooking = false;
+            _isHandlingScan = false;
+          });
+          await _startCameraSafely();
+          return;
+        }
         final pendingIds = group
             .where((b) => b.status == BookingStatus.pending)
             .map((b) => b.id)
@@ -439,12 +469,8 @@ class _VendorScannerScreenState extends ConsumerState<VendorScannerScreen>
   }
 
   Widget _buildGroupHandoverCard() {
-    final paidItems = _scannedGroup
-        .where((b) => b.status == BookingStatus.paid)
-        .toList();
-    final activeItems = _scannedGroup
-        .where((b) => b.status == BookingStatus.active)
-        .toList();
+    final paidItems = _scannedGroup.where(isForPickupBooking).toList();
+    final activeItems = _scannedGroup.where(isInUseBooking).toList();
     final first = _scannedGroup.first;
     final total = _scannedGroup.fold<double>(0, (s, b) => s + b.totalAmount);
 

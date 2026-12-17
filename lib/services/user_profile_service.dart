@@ -56,13 +56,33 @@ class UserProfileService {
     final cleanPhone = phone.trim();
     final cleanBio = bio.trim();
 
-    await _firestore.collection('users').doc(user.uid).set({
+    final docRef = _firestore.collection('users').doc(user.uid);
+    final existing = await docRef.get();
+    if (!existing.exists) {
+      await docRef.set({
+        'uid': user.uid,
+        'email': user.email,
+        'displayName': cleanName,
+        'username': cleanUsername,
+        if (cleanPhone.isNotEmpty) 'phone': cleanPhone,
+        if (cleanBio.isNotEmpty) 'bio': cleanBio,
+        'role': 'renter',
+        'status': 'active',
+        'profileCompleted': true,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return;
+    }
+
+    await docRef.set({
       'uid': user.uid,
       'email': user.email,
       'displayName': cleanName,
       'username': cleanUsername,
       'phone': cleanPhone.isEmpty ? FieldValue.delete() : cleanPhone,
       'bio': cleanBio.isEmpty ? FieldValue.delete() : cleanBio,
+      'profileCompleted': true,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }

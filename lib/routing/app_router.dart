@@ -25,15 +25,22 @@ import '../screens/selfie_capture_screen.dart';
 import '../screens/vendor_dashboard_screen.dart';
 import '../screens/vendor_scanner_screen.dart';
 import '../widgets/admin_return_banner.dart';
+import '../widgets/cart_icon_button.dart';
 import '../widgets/route_error_screen.dart';
 
 // Provides the app router and refreshes redirects whenever auth or profile state changes.
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final authService = ref.read(authServiceProvider);
   final router = GoRouter(
     initialLocation: '/',
     redirect: (context, state) async {
       final auth = ref.read(authStateProvider);
       final location = state.matchedLocation;
+      if (authService.authTransitionInProgress.value) {
+        return location == '/login' || location == '/selfie'
+            ? null
+            : '/loading';
+      }
       // Show a loading screen while initial auth state is still resolving.
       if (auth.isLoading && !auth.hasValue) {
         return location == '/loading' ? null : '/loading';
@@ -50,8 +57,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (location == '/selfie') return null;
 
       final userProfileAsync = ref.read(userProfileProvider);
-      if (userProfileAsync.isLoading && !userProfileAsync.hasValue) {
+      if (userProfileAsync.isLoading || !userProfileAsync.hasValue) {
         return location == '/loading' ? null : '/loading';
+      }
+      if (userProfileAsync.hasError) {
+        return location == '/auth-error' ? null : '/auth-error';
       }
       final profileData =
           userProfileAsync.asData?.value ?? const <String, dynamic>{};
@@ -62,14 +72,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         await ref.read(authServiceProvider).signOut();
         return '/login';
       }
-      // Require new users to finish setting a username before entering dashboards.
+      // Require new or reset users to finish setting up their profile before entering dashboards.
       final username = (profileData['username'] as String?)?.trim() ?? '';
-      if (username.isEmpty) {
+      if (profileData['profileCompleted'] == false || username.isEmpty) {
         return location == '/complete-profile' ? null : '/complete-profile';
       }
 
       // Route each user to their role-specific home and block cross-role access.
-      final authService = ref.read(authServiceProvider);
       final profileRole = profileData['role'] as String?;
       final rawRole = (profileRole != null && profileRole.isNotEmpty)
           ? profileRole
@@ -154,6 +163,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           appBar: AppBar(
             title: const Text('Rent another item'),
             actions: [
+              const CartIconButton(),
               IconButton(
                 tooltip: 'Renter dashboard',
                 onPressed: () => context.go('/renter'),
@@ -229,9 +239,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
-  // Re-run route redirects whenever Firebase auth or user profile data updates.
+  // Re-run route redirects whenever Firebase auth, transition state, or user profile data updates.
   ref.listen(authStateProvider, (_, _) => router.refresh());
   ref.listen(userProfileProvider, (_, _) => router.refresh());
-  ref.onDispose(router.dispose);
+  authService.authTransitionInProgress.addListener(router.refresh);
+  ref.onDispose(() {
+    authService.authTransitionInProgress.removeListener(router.refresh);
+    router.dispose();
+  });
   return router;
 });

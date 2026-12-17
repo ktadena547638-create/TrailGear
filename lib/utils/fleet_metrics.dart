@@ -55,14 +55,14 @@ class FleetMetrics {
     var inUse = 0;
     var reservedActiveUnits = 0;
 
-    // Count paid and active bookings so they are subtracted from ready-to-rent stock.
+    // Count pending, paid, and active bookings so they are subtracted from ready-to-rent stock.
     for (final booking in bookings) {
-      if (booking.status == BookingStatus.paid) {
+      if (isForPickupBooking(booking)) {
         forPickup++;
         if (activeGearIds.contains(booking.gearId)) {
           reservedActiveUnits++;
         }
-      } else if (booking.status == BookingStatus.active) {
+      } else if (isInUseBooking(booking)) {
         inUse++;
         if (activeGearIds.contains(booking.gearId)) {
           reservedActiveUnits++;

@@ -2,19 +2,23 @@
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/booking.dart';
+import '../providers/renter_bookings_provider.dart';
 import '../theme/app_colors.dart';
 import '../utils/currency.dart';
 import '../utils/date_format.dart';
+import '../widgets/cancel_booking_dialog.dart';
 import '../widgets/rental_countdown.dart';
 import '../widgets/status_badge.dart';
 
 // Shows QR pass cards that vendors scan at the hub to start a rental.
-class QrReceiptScreen extends StatelessWidget {
+class QrReceiptScreen extends ConsumerStatefulWidget {
   const QrReceiptScreen({
     required this.booking,
     this.bookings = const [],
@@ -27,14 +31,43 @@ class QrReceiptScreen extends StatelessWidget {
   // Optional override for widget tests; defaults to FirebaseAuth.instance.currentUser?.uid.
   final String? currentUserUid;
 
-  List<Booking> get _allBookings => bookings.isEmpty ? [booking] : bookings;
+  @override
+  ConsumerState<QrReceiptScreen> createState() => _QrReceiptScreenState();
+}
+
+class _QrReceiptScreenState extends ConsumerState<QrReceiptScreen> {
+  bool _cancelling = false;
+
+  List<Booking> get _seedBookings =>
+      widget.bookings.isEmpty ? [widget.booking] : widget.bookings;
+
+  List<Booking> _resolveLiveBookings() {
+    final seed = _seedBookings;
+    if (Firebase.apps.isEmpty) return seed;
+    final liveList = ref.watch(renterBookingsProvider).asData?.value;
+    if (liveList == null || liveList.isEmpty) return seed;
+    final liveById = {for (final b in liveList) b.id: b};
+    return seed.map((b) => liveById[b.id] ?? b).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final allBookings = _resolveLiveBookings();
+    final activeUid =
+        widget.currentUserUid ??
+        (Firebase.apps.isNotEmpty
+            ? FirebaseAuth.instance.currentUser?.uid
+            : null);
+    final isOwner = allBookings.every((item) => activeUid == item.renterUid);
+    final cancellableItems = allBookings.where(isCancellableBooking).toList();
+    final allCancelled = allBookings.every(
+      (b) => b.status == BookingStatus.cancelled,
+    );
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          _allBookings.length == 1 ? 'Rental QR Pass' : 'Group QR Pass',
+          allBookings.length == 1 ? 'Rental QR Pass' : 'Group QR Pass',
         ),
         actions: [
           IconButton(
@@ -47,7 +80,48 @@ class QrReceiptScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          if (_allBookings.any((b) => b.status == BookingStatus.pending)) ...[
+          if (allCancelled) ...[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFEBEE),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: kAlertRed.withValues(alpha: 0.4)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.cancel_outlined, color: kAlertRed, size: 28),
+                  SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Booking Cancelled',
+                          style: TextStyle(
+                            color: kAlertRed,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'This reservation was cancelled and its gear slot has been released.',
+                          style: TextStyle(
+                            color: kTrailCharcoal,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ] else if (allBookings.any(
+            (b) => b.status == BookingStatus.pending,
+          )) ...[
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -88,7 +162,7 @@ class QrReceiptScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 16),
-          ] else if (_allBookings.any((b) => b.status == BookingStatus.paid)) ...[
+          ] else if (allBookings.any((b) => b.status == BookingStatus.paid)) ...[
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
@@ -128,27 +202,64 @@ class QrReceiptScreen extends StatelessWidget {
             ),
             const SizedBox(height: 16),
           ],
-          if (_allBookings.length > 1)
-            _groupPassCard(_allBookings)
+          if (allBookings.length > 1)
+            _groupPassCard(allBookings)
           else
-            _bookingPassCard(_allBookings.first),
+            _bookingPassCard(allBookings.first),
           const SizedBox(height: 14),
-          const Text(
-            'Show this QR pass to the hub staff. Keep it available offline for pickup.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: kSlateMoss),
-          ),
-          const SizedBox(height: 18),
+          if (!allCancelled)
+            const Text(
+              'Show this QR pass to the hub staff. Keep it available offline for pickup.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: kSlateMoss),
+            ),
+          if (isOwner && cancellableItems.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: _cancelling
+                    ? null
+                    : () async {
+                        setState(() => _cancelling = true);
+                        try {
+                          await showCancelBookingFlow(
+                            context,
+                            ref,
+                            bookings: cancellableItems,
+                          );
+                        } finally {
+                          if (mounted) setState(() => _cancelling = false);
+                        }
+                      },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: kAlertRed,
+                  side: const BorderSide(color: kAlertRed),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: _cancelling
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.cancel_outlined, size: 18),
+                label: Text(
+                  allBookings.length > 1
+                      ? 'Cancel Reservation'
+                      : 'Cancel Booking',
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: () => context.push('/renter/explore'),
             icon: const Icon(Icons.add_shopping_cart),
             label: const Text('Rent another item'),
           ),
-          if (_allBookings.any(
-            (item) =>
-                (currentUserUid ?? FirebaseAuth.instance.currentUser?.uid) !=
-                item.renterUid,
-          ))
+          if (!isOwner)
             const Padding(
               padding: EdgeInsets.only(top: 10),
               child: Text(
@@ -166,10 +277,16 @@ class QrReceiptScreen extends StatelessWidget {
   Widget _groupPassCard(List<Booking> items) {
     final first = items.first;
     final groupId = first.checkoutGroupId ?? first.checkoutId ?? first.id;
-    final grandTotal = items.fold<double>(0, (sum, b) => sum + b.totalAmount);
+    final activeItems = items
+        .where((b) => b.status != BookingStatus.cancelled)
+        .toList();
+    final grandTotal = activeItems.fold<double>(
+      0,
+      (sum, b) => sum + b.totalAmount,
+    );
     final payload = jsonEncode({
       'checkoutGroupId': groupId,
-      'bookingIds': items.map((b) => b.id).toList(),
+      'bookingIds': activeItems.map((b) => b.id).toList(),
       'renterUid': first.renterUid,
       'totalAmount': grandTotal,
     });
@@ -300,7 +417,9 @@ class QrReceiptScreen extends StatelessWidget {
       'startAt': booking.startAt.toUtc().toIso8601String(),
       'endAt': booking.endAt.toUtc().toIso8601String(),
     });
-    final unitWord = booking.billingUnit == 'daily' ? 'day' : 'hour';
+    final unitWord = booking.billingUnit == 'daily'
+        ? (booking.rentalUnits == 1 ? 'day' : 'days')
+        : (booking.rentalUnits == 1 ? 'hour' : 'hours');
     final baseAmount = booking.agreedRate * booking.rentalUnits;
     return Card(
       color: kPureWhite,
@@ -370,7 +489,7 @@ class QrReceiptScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             _receiptRow(
-              '${booking.rentalUnits} $unitWord(s) × ${formatPhp(booking.agreedRate)}',
+              '${booking.rentalUnits} $unitWord × ${formatPhp(booking.agreedRate)}',
               formatPhp(baseAmount),
             ),
             for (final addOn in booking.addOns)

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../config/env.dart';
 import '../models/gear_item.dart';
 import '../providers/hubs_provider.dart';
 import '../providers/rental_cart_provider.dart';
@@ -12,7 +11,7 @@ import '../utils/currency.dart';
 import 'gear_details_sheet.dart';
 import 'gear_thumbnail.dart';
 
-// Renders a tappable gear summary card with Reserve and Add-to-Cart buttons.
+// Renders a tappable gear summary card with Details and Add-to-Cart buttons.
 class GearCard extends ConsumerWidget {
   const GearCard({required this.gear, super.key});
 
@@ -167,28 +166,63 @@ class GearCard extends ConsumerWidget {
                 ),
                 const SizedBox(height: 10),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    if (Env.useSimulatedPayments) ...[
-                      SizedBox(
+                    Expanded(
+                      child: SizedBox(
                         height: 44,
                         child: OutlinedButton.icon(
+                          onPressed: () => showGearDetailsSheet(context, gear),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.info_outline, size: 16),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Details', maxLines: 1),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SizedBox(
+                        height: 44,
+                        child: FilledButton.icon(
                           onPressed: canReserve
                               ? () {
                                   final error = ref
                                       .read(rentalCartProvider.notifier)
                                       .addGear(gear);
-                                  ScaffoldMessenger.of(context).showSnackBar(
+                                  final router = GoRouter.maybeOf(context);
+                                  final messenger = ScaffoldMessenger.of(
+                                    context,
+                                  );
+                                  messenger.hideCurrentSnackBar();
+                                  messenger.showSnackBar(
                                     SnackBar(
+                                      duration: const Duration(seconds: 3),
                                       content: Text(
                                         error ?? '${gear.name} added to cart.',
+                                      ),
+                                      action: SnackBarAction(
+                                        label: 'View Cart',
+                                        onPressed: () {
+                                          if (router != null) {
+                                            router.push('/cart');
+                                          } else if (context.mounted) {
+                                            context.push('/cart');
+                                          }
+                                        },
                                       ),
                                     ),
                                   );
                                 }
                               : null,
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -197,24 +231,11 @@ class GearCard extends ConsumerWidget {
                             Icons.add_shopping_cart_outlined,
                             size: 16,
                           ),
-                          label: const Text('Add to Cart'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    SizedBox(
-                      height: 44,
-                      child: FilledButton(
-                        onPressed: canReserve
-                            ? () => context.push('/booking', extra: gear)
-                            : null,
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 18),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text('Add to Cart', maxLines: 1),
                           ),
                         ),
-                        child: const Text('Reserve'),
                       ),
                     ),
                   ],

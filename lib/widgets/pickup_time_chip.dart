@@ -1,5 +1,6 @@
 // Selectable hour chip used on booking and cart screens to pick a rental start time.
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
+import 'package:intl/intl.dart';
 
 import '../theme/app_colors.dart';
 
@@ -20,7 +21,7 @@ class PickupTimeChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = '${hour.toString().padLeft(2, '0')}:00';
+    final label = DateFormat('h:mm a').format(DateTime(2026, 1, 1, hour));
     return Semantics(
       label: 'Pickup time $label',
       selected: selected,
@@ -39,6 +40,7 @@ class PickupTimeChip extends StatelessWidget {
         selected: selected,
         onSelected: available ? (_) => onSelected(hour) : null,
         selectedColor: kPineGreen,
+        showCheckmark: false,
         checkmarkColor: kPureWhite,
         side: BorderSide(
           color: selected ? kPineGreen : kStoneBorder,

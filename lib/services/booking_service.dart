@@ -2,6 +2,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
 
 import '../models/booking.dart';
 import '../models/booking_slot.dart';
@@ -390,6 +391,244 @@ class BookingService {
     return count;
   }
 
+  static const Set<String> _prePickupStatuses = {
+    'pending',
+    'pending_payment',
+    'awaiting_qr',
+    'awaiting_qr_scan',
+    'paid',
+    'ready_for_pickup',
+    'approved',
+    'reserved',
+  };
+
+  static const Set<String> _paidStatuses = {
+    'paid',
+    'ready_for_pickup',
+    'approved',
+  };
+
+  /// Atomically cancels one or more pre-pickup bookings for the signed-in renter,
+  /// releases their `occupiedSlots` on gear, and writes persistent notifications
+  /// for the renter, hub staff, and admins.
+  Future<
+    ({
+      int cancelledCount,
+      bool hadPaidItems,
+      String itemSummary,
+      String renterNotificationId,
+      String renterNotificationTitle,
+      String renterNotificationBody,
+    })
+  >
+  cancelBookingByRenter({
+    required List<String> bookingIds,
+    String? reason,
+  }) async {
+    final renter = _auth.currentUser;
+    if (renter == null) {
+      throw StateError('Sign in before cancelling a booking.');
+    }
+    final uniqueIds = bookingIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList();
+    if (uniqueIds.isEmpty) {
+      throw ArgumentError('Select at least one booking to cancel.');
+    }
+    final trimmedReason = reason?.trim() ?? '';
+
+    var hadPaidItems = false;
+    final cancelledDetails = <Map<String, dynamic>>[];
+
+    await _firestore.runTransaction((transaction) async {
+      hadPaidItems = false;
+      cancelledDetails.clear();
+
+      final bookingSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
+      for (final id in uniqueIds) {
+        final snap = await transaction.get(
+          _firestore.collection('bookings').doc(id),
+        );
+        if (!snap.exists) {
+          throw StateError('Booking no longer exists.');
+        }
+        final data = snap.data()!;
+        if (data['renterUid'] != renter.uid) {
+          throw StateError('You can only cancel your own bookings.');
+        }
+        final status = (data['status'] as String? ?? '').trim().toLowerCase();
+        if (status == 'active' || status == 'in_use') {
+          throw StateError(
+            'This booking has already been handed over and cannot be cancelled.',
+          );
+        }
+        if (status == 'returned') {
+          throw StateError('Returned bookings cannot be cancelled.');
+        }
+        if (status == 'cancelled' || status == 'canceled') {
+          throw StateError('This booking has already been cancelled.');
+        }
+        if (!_prePickupStatuses.contains(status)) {
+          throw StateError('This booking can no longer be cancelled.');
+        }
+        bookingSnaps.add(snap);
+      }
+
+      final uniqueGearIds = bookingSnaps
+          .map((s) => (s.data()?['gearId'] as String? ?? '').trim())
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final gearSnaps = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+      for (final gearId in uniqueGearIds) {
+        gearSnaps[gearId] = await transaction.get(
+          _firestore.collection('gear').doc(gearId),
+        );
+      }
+
+      final cancelledIdSet = uniqueIds.toSet();
+      for (final snap in bookingSnaps) {
+        final data = snap.data()!;
+        final status = (data['status'] as String? ?? '').trim().toLowerCase();
+        final isPaid = _paidStatuses.contains(status);
+        if (isPaid) hadPaidItems = true;
+
+        transaction.update(snap.reference, {
+          'status': 'cancelled',
+          'cancelledAt': FieldValue.serverTimestamp(),
+          'cancelledBy': 'renter',
+          'cancelledByUid': renter.uid,
+          if (trimmedReason.isNotEmpty) 'cancelReason': trimmedReason,
+          if (isPaid) 'refundStatus': 'pending_review',
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+
+        cancelledDetails.add({'id': snap.id, ...data});
+      }
+
+      for (final entry in gearSnaps.entries) {
+        if (!entry.value.exists) continue;
+        final rawSlots = List<Map<String, dynamic>>.from(
+          (entry.value.data()?['occupiedSlots'] as List<dynamic>? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)),
+        );
+        rawSlots.removeWhere(
+          (slot) => cancelledIdSet.contains(slot['bookingId']),
+        );
+        transaction.update(entry.value.reference, {
+          'occupiedSlots': rawSlots,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+
+    final first = cancelledDetails.first;
+    final firstGearName =
+        (first['gearName'] as String?)?.trim().isNotEmpty == true
+        ? (first['gearName'] as String).trim()
+        : 'Gear';
+    final itemSummary = cancelledDetails.length == 1
+        ? firstGearName
+        : '$firstGearName + ${cancelledDetails.length - 1} more';
+    final hubId = (first['hubId'] as String? ?? '').trim();
+    final hubName = (first['hubName'] as String?)?.trim().isNotEmpty == true
+        ? (first['hubName'] as String).trim()
+        : 'Hub';
+    final renterName =
+        (first['renterName'] as String?)?.trim().isNotEmpty == true
+        ? (first['renterName'] as String).trim()
+        : (renter.displayName?.trim().isNotEmpty == true
+              ? renter.displayName!.trim()
+              : 'Renter');
+    final startTs = first['startAt'];
+    final startAt = startTs is Timestamp ? startTs.toDate() : DateTime.now();
+    final scheduleText = DateFormat('MMM d, yyyy · h:mm a').format(startAt);
+    final primaryId = first['id'] as String;
+    final groupKey = uniqueIds.length == 1
+        ? primaryId
+        : (first['checkoutGroupId'] as String? ?? primaryId);
+    final keySuffix = '${groupKey}_${uniqueIds.length}';
+    final renterNotifId = 'cancel_renter_$keySuffix';
+    final hubNotifId = 'cancel_hub_$keySuffix';
+
+    const renterTitle = 'Booking cancelled';
+    final renterBody =
+        'Booking cancelled: $itemSummary. Slot released.${hadPaidItems ? ' Contact hub staff regarding payment.' : ''}';
+    final staffTitle = 'Booking cancelled by $renterName';
+    final staffBody =
+        'Booking cancelled by $renterName: $itemSummary at $hubName ($scheduleText). Slot released.${trimmedReason.isNotEmpty ? ' Reason: $trimmedReason' : ''}';
+
+    await _logNotificationWithId(
+      docId: renterNotifId,
+      title: renterTitle,
+      message: renterBody,
+      type: 'booking_cancelled',
+      targetRole: 'renter_only',
+      targetUid: renter.uid,
+      hubId: hubId,
+      relatedId: primaryId,
+    );
+    await _logNotificationWithId(
+      docId: hubNotifId,
+      title: staffTitle,
+      message: staffBody,
+      type: 'booking_cancelled',
+      targetRole: 'admin_staff',
+      hubId: hubId,
+      relatedId: primaryId,
+    );
+
+    return (
+      cancelledCount: cancelledDetails.length,
+      hadPaidItems: hadPaidItems,
+      itemSummary: itemSummary,
+      renterNotificationId: renterNotifId,
+      renterNotificationTitle: renterTitle,
+      renterNotificationBody: renterBody,
+    );
+  }
+
+  Future<void> _logNotificationWithId({
+    required String docId,
+    required String title,
+    required String message,
+    required String type,
+    required String targetRole,
+    String? targetUid,
+    String? hubId,
+    String? relatedId,
+  }) async {
+    try {
+      final scope = switch (targetRole.trim().toLowerCase()) {
+        'admin' || 'admin_only' => 'admin_only',
+        'vendor' || 'staff' || 'admin_staff' => 'admin_staff',
+        'renter' || 'renter_only' => 'renter_only',
+        'staff_renter' => 'staff_renter',
+        'all' || 'admin_staff_renter' => 'all',
+        _ => targetRole,
+      };
+      await _firestore.collection('notifications').doc(docId).set({
+        'title': title.length > 150 ? title.substring(0, 150) : title,
+        'message': message.length > 500 ? message.substring(0, 500) : message,
+        'type': type,
+        'targetRole': scope,
+        if (targetUid != null && targetUid.isNotEmpty) ...{
+          'targetUserId': targetUid,
+          'targetUid': targetUid,
+        },
+        if (hubId != null && hubId.isNotEmpty) 'hubId': hubId,
+        if (relatedId != null && relatedId.isNotEmpty) 'relatedId': relatedId,
+        'dedupeKey': docId,
+        'readBy': <String>[],
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {
+      // Notification logging is best-effort and must not block transactions.
+    }
+  }
+
   // Cancels multiple paid pickup bookings, releases gear slots, and notifies users.
   Future<int> cancelPickupBatch(List<String> bookingIds) async {
     var count = 0;
@@ -737,9 +976,17 @@ class BookingService {
       }
       final data = bookingSnap.data()!;
       final status = data['status'] as String?;
-      if (status != 'paid' && status != 'ready_for_pickup') {
+      final isPendingPickup =
+          status == 'pending' ||
+          status == 'pending_payment' ||
+          status == 'awaiting_qr' ||
+          status == 'awaiting_qr_scan';
+      if (!isPendingPickup &&
+          status != 'paid' &&
+          status != 'ready_for_pickup' &&
+          status != 'approved') {
         throw StateError(
-          'Booking must be paid / ready for pickup before starting rental (current: $status).',
+          'Booking must be awaiting pickup before starting rental (current: $status).',
         );
       }
 
@@ -751,6 +998,12 @@ class BookingService {
 
       transaction.update(bookingRef, {
         'status': 'active',
+        if (isPendingPickup) ...{
+          'paymentStatus': 'paid',
+          'paymentMethod': 'TrailGear Pay / Pay at Hub',
+          'paidAt': FieldValue.serverTimestamp(),
+          'noMoneyMoved': true,
+        },
         'activatedAt': FieldValue.serverTimestamp(),
         'pickedUpAt': FieldValue.serverTimestamp(),
         if (qrVerified) ...{
@@ -825,9 +1078,17 @@ class BookingService {
         throw StateError('Pass details do not match this booking.');
       }
       final status = data['status'] as String?;
-      if (status != 'paid' && status != 'ready_for_pickup') {
+      final isPendingPickup =
+          status == 'pending' ||
+          status == 'pending_payment' ||
+          status == 'awaiting_qr' ||
+          status == 'awaiting_qr_scan';
+      if (!isPendingPickup &&
+          status != 'paid' &&
+          status != 'ready_for_pickup' &&
+          status != 'approved') {
         throw StateError(
-          'Booking must be in paid status before handover (current: $status).',
+          'Booking must be awaiting pickup before handover (current: $status).',
         );
       }
 
@@ -845,6 +1106,12 @@ class BookingService {
 
       transaction.update(bookingRef, {
         'status': 'active',
+        if (isPendingPickup) ...{
+          'paymentStatus': 'paid',
+          'paymentMethod': 'TrailGear Pay / Pay at Hub',
+          'paidAt': FieldValue.serverTimestamp(),
+          'noMoneyMoved': true,
+        },
         'activatedAt': FieldValue.serverTimestamp(),
         'pickedUpAt': FieldValue.serverTimestamp(),
         if (qrVerified) ...{

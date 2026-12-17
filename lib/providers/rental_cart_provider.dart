@@ -102,15 +102,29 @@ class RentalCartController extends Notifier<List<RentalCartEntry>> {
     return stateOrNull ?? const [];
   }
 
-  // Adds a gear item to the cart or returns an error if duplicated or from another hub.
-  String? addGear(GearItem gear) {
+  // Adds a gear item to the cart or returns an error if unavailable, duplicated, or from another hub.
+  String? addGear(
+    GearItem gear, {
+    String initialScheduleMode = 'reserve',
+  }) {
+    if (!gear.canBeRented) {
+      return gear.availabilityMessage;
+    }
     if (state.any((entry) => entry.gear.id == gear.id)) {
       return '${gear.name} is already in your cart.';
     }
     if (state.isNotEmpty && state.first.gear.hubId != gear.hubId) {
       return 'All cart items must use the same pickup hub.';
     }
-    state = [...state, RentalCartEntry(gear: gear)];
+    final useNow = initialScheduleMode == 'use_now';
+    state = [
+      ...state,
+      RentalCartEntry(
+        gear: gear,
+        scheduleMode: useNow ? 'use_now' : 'reserve',
+        useNowStartAt: useNow ? DateTime.now() : null,
+      ),
+    ];
     return null;
   }
 

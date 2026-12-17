@@ -11,19 +11,25 @@ class ErrorMapper {
   static String message(Object error) {
     if (error is FirebaseAuthException) {
       return switch (error.code) {
-        'email-already-in-use' => 'An account already uses this email.',
+        'email-already-in-use' =>
+          (error.message != null &&
+                  error.message!.trim().isNotEmpty &&
+                  !error.message!.contains('already in use by another account'))
+              ? error.message!.trim()
+              : 'This email already has a login. Sign in instead to continue, or reset your password.',
         'invalid-email' => 'Enter a valid email address.',
         'invalid-credential' ||
         'wrong-password' ||
         'user-not-found' => 'The email or password is incorrect.',
-        'weak-password' => 'Choose a stronger password.',
+        'weak-password' => 'Choose a stronger password (at least 6 characters).',
         'account-exists-with-different-credential' =>
           'An account already exists with the same email using a different sign-in method.',
         'operation-not-allowed' =>
           'This sign-in method is not enabled in Firebase Authentication.',
         'user-disabled' => 'This account has been disabled.',
-        'network-request-failed' => 'Check your connection and try again.',
-        'too-many-requests' => 'Too many attempts. Try again later.',
+        'network-request-failed' =>
+          'Network error. Check your connection and try again.',
+        'too-many-requests' => 'Too many attempts. Please wait and try again.',
         _ => error.message?.trim().isNotEmpty == true
             ? '${error.message} (${error.code})'
             : 'Authentication failed (${error.code}). Try again.',

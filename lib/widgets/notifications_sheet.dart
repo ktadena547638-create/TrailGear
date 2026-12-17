@@ -1,12 +1,16 @@
 // Notification bell button with unread badge and slide-up alert feed sheet.
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../providers/auth_state_provider.dart';
 import '../providers/notification_service_provider.dart';
-import '../providers/user_profile_provider.dart';
+import '../services/notification_service.dart';
 import '../theme/app_colors.dart';
 
 /// AppBar bell icon with an unread badge that opens the system notifications sheet.
@@ -15,59 +19,65 @@ class NotificationsBellButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    final profile = ref.watch(userProfileProvider).asData?.value ?? const {};
-    final role = profile['role'] as String? ?? 'renter';
-    final assignedHubId = profile['assignedHubId'] as String?;
-
+    if (Firebase.apps.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final uid =
+        ref.watch(authStateProvider).asData?.value?.uid ??
+        FirebaseAuth.instance.currentUser?.uid ??
+        '';
     if (uid.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final stream = ref
-        .watch(notificationServiceProvider)
-        .watchSystemNotifications(
-          role: role,
-          uid: uid,
-          assignedHubId: assignedHubId,
+    final service = ref.watch(notificationServiceProvider);
+    ref.listen<AsyncValue<List<Map<String, dynamic>>>>(
+      systemNotificationsProvider,
+      (previous, next) {
+        final items = next.asData?.value;
+        if (items == null) return;
+        final freshPopups = NotificationService.collectNewUnreadPopups(
+          uid,
+          items,
         );
-
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: stream,
-      builder: (context, snapshot) {
-        final items = snapshot.data ?? const <Map<String, dynamic>>[];
-        final unreadCount = items.where((item) {
-          final readBy = item['readBy'] as List<dynamic>? ?? const [];
-          return !readBy.contains(uid);
-        }).length;
-
-        return IconButton(
-          tooltip: 'Notifications',
-          onPressed: () => showNotificationsSheet(
-            context,
-            ref,
-            role: role,
-            uid: uid,
-            assignedHubId: assignedHubId,
-          ),
-          icon: Badge(
-            isLabelVisible: unreadCount > 0,
-            label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
-            child: const Icon(Icons.notifications_outlined),
-          ),
-        );
+        for (final item in freshPopups) {
+          final id = item['id'] as String? ?? '';
+          final title = item['title'] as String? ?? 'TrailGear update';
+          final message = item['message'] as String? ?? '';
+          unawaited(
+            service.showInstantNotification(
+              id: id,
+              title: title,
+              body: message,
+            ),
+          );
+        }
       },
+    );
+
+    final latestItems =
+        ref.watch(systemNotificationsProvider).asData?.value ?? const [];
+    final unreadCount = latestItems.where((item) {
+      final readBy = item['readBy'] as List<dynamic>? ?? const [];
+      return !readBy.contains(uid);
+    }).length;
+
+    return IconButton(
+      tooltip: 'Notifications',
+      onPressed: () => showNotificationsSheet(context, uid: uid),
+      icon: Badge(
+        isLabelVisible: unreadCount > 0,
+        label: Text(unreadCount > 99 ? '99+' : '$unreadCount'),
+        child: const Icon(Icons.notifications_outlined),
+      ),
     );
   }
 }
 
 /// Opens the system notifications feed modal sheet.
 Future<void> showNotificationsSheet(
-  BuildContext context,
-  WidgetRef ref, {
-  required String role,
+  BuildContext context, {
   required String uid,
-  String? assignedHubId,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
@@ -82,15 +92,13 @@ Future<void> showNotificationsSheet(
       minChildSize: 0.45,
       maxChildSize: 0.92,
       builder: (_, scrollController) {
-        final service = ref.read(notificationServiceProvider);
-        return StreamBuilder<List<Map<String, dynamic>>>(
-          stream: service.watchSystemNotifications(
-            role: role,
-            uid: uid,
-            assignedHubId: assignedHubId,
-          ),
-          builder: (context, snapshot) {
-            final items = snapshot.data ?? const <Map<String, dynamic>>[];
+        return Consumer(
+          builder: (context, ref, _) {
+            final service = ref.read(notificationServiceProvider);
+            final notificationsAsync = ref.watch(systemNotificationsProvider);
+            final items =
+                notificationsAsync.asData?.value ??
+                const <Map<String, dynamic>>[];
             final unreadIds = items
                 .where((item) {
                   final readBy = item['readBy'] as List<dynamic>? ?? const [];
@@ -134,7 +142,8 @@ Future<void> showNotificationsSheet(
                         ),
                         if (unreadIds.isNotEmpty)
                           TextButton(
-                            onPressed: () => service.markAllAsRead(unreadIds, uid),
+                            onPressed: () =>
+                                service.markAllAsRead(unreadIds, uid),
                             child: const Text('Mark all as read'),
                           ),
                       ],
@@ -142,15 +151,16 @@ Future<void> showNotificationsSheet(
                   ),
                   const Divider(height: 1, color: kStoneBorder),
                   Expanded(
-                    child: snapshot.connectionState == ConnectionState.waiting &&
-                            !snapshot.hasData
+                    child:
+                        notificationsAsync.isLoading &&
+                            !notificationsAsync.hasValue
                         ? const Center(child: CircularProgressIndicator())
                         : items.isEmpty
                         ? const Center(
                             child: Padding(
                               padding: EdgeInsets.all(24),
                               child: Text(
-                                'No notifications yet.',
+                                'No notifications available',
                                 style: TextStyle(color: kSlateMoss),
                               ),
                             ),

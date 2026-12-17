@@ -59,6 +59,7 @@ class _DurationWheelPickerState extends State<DurationWheelPicker> {
   late FixedExtentScrollController _hoursController;
   late int _days;
   late int _hours;
+  bool _isProgrammaticSync = false;
 
   @override
   void initState() {
@@ -77,20 +78,32 @@ class _DurationWheelPickerState extends State<DurationWheelPicker> {
     final nextHours = (nextDays == 0 && widget.hours == 0)
         ? 1
         : widget.hours.clamp(0, 23);
-    if (nextDays != _days) {
-      _days = nextDays;
-      if (_daysController.hasClients &&
-          _daysController.selectedItem != _days) {
-        _daysController.jumpToItem(_days);
+    final daysChanged = nextDays != _days;
+    final hoursChanged = nextHours != _hours;
+    if (!daysChanged && !hoursChanged) return;
+
+    _days = nextDays;
+    _hours = nextHours;
+
+    // Defer controller jumps until after build and suppress onChanged echo.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _isProgrammaticSync = true;
+      try {
+        if (daysChanged &&
+            _daysController.hasClients &&
+            _daysController.selectedItem != _days) {
+          _daysController.jumpToItem(_days);
+        }
+        if (hoursChanged &&
+            _hoursController.hasClients &&
+            _hoursController.selectedItem != _hours) {
+          _hoursController.jumpToItem(_hours);
+        }
+      } finally {
+        _isProgrammaticSync = false;
       }
-    }
-    if (nextHours != _hours) {
-      _hours = nextHours;
-      if (_hoursController.hasClients &&
-          _hoursController.selectedItem != _hours) {
-        _hoursController.jumpToItem(_hours);
-      }
-    }
+    });
   }
 
   @override
@@ -113,6 +126,7 @@ class _DurationWheelPickerState extends State<DurationWheelPicker> {
   }
 
   void _handleDaysChanged(int nextDays) {
+    if (_isProgrammaticSync) return;
     var resolvedDays = nextDays;
     var nextHours = _hours;
     final minTotal = widget.minTotalHours < 1 ? 1 : widget.minTotalHours;
@@ -126,6 +140,7 @@ class _DurationWheelPickerState extends State<DurationWheelPicker> {
         _animateTo(_hoursController, nextHours);
       }
     }
+    if (resolvedDays == _days && nextHours == _hours) return;
     setState(() {
       _days = resolvedDays;
       _hours = nextHours;
@@ -134,6 +149,7 @@ class _DurationWheelPickerState extends State<DurationWheelPicker> {
   }
 
   void _handleHoursChanged(int nextHours) {
+    if (_isProgrammaticSync) return;
     var resolvedDays = _days;
     var resolvedHours = nextHours;
     final minTotal = widget.minTotalHours < 1 ? 1 : widget.minTotalHours;
@@ -147,6 +163,7 @@ class _DurationWheelPickerState extends State<DurationWheelPicker> {
         _animateTo(_hoursController, resolvedHours);
       }
     }
+    if (resolvedDays == _days && resolvedHours == _hours) return;
     setState(() {
       _days = resolvedDays;
       _hours = resolvedHours;

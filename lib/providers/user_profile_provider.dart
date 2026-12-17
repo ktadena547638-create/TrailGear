@@ -11,7 +11,7 @@ final userProfileProvider = StreamProvider<Map<String, dynamic>>((ref) {
     data: (user) => user == null
         ? Stream.value(const {})
         : ref.read(userProfileServiceProvider).watchProfile(user.uid),
-    loading: () => Stream.value(const {}),
+    loading: () => const Stream.empty(),
     error: (error, stackTrace) => Stream.error(error, stackTrace),
   );
 });

@@ -2,12 +2,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import '../config/env.dart';
 import '../models/booking.dart';
 import '../providers/renter_bookings_provider.dart';
-import '../providers/rental_cart_provider.dart';
 import '../providers/notification_service_provider.dart';
 import '../providers/user_profile_provider.dart';
 import '../services/server_clock.dart';
@@ -16,6 +13,7 @@ import '../widgets/active_pass_banner.dart';
 import '../widgets/admin_return_banner.dart';
 import '../widgets/profile_avatar.dart';
 import '../widgets/booking_manage_button.dart';
+import '../widgets/cart_icon_button.dart';
 import '../widgets/notifications_sheet.dart';
 import '../widgets/rental_countdown.dart';
 import 'profile_screen.dart';
@@ -57,15 +55,8 @@ class _RenterDashboardScreenState extends ConsumerState<RenterDashboardScreen> {
     // Pick the first active, paid, or awaiting-QR booking for the top quick-access banner.
     final activePass = renterBookings == null || renterBookings.isEmpty
         ? null
-        : (renterBookings
-                  .where((b) => b.status == BookingStatus.active)
-                  .firstOrNull ??
-              renterBookings
-                  .where((b) => b.status == BookingStatus.paid)
-                  .firstOrNull ??
-              renterBookings
-                  .where((b) => b.status == BookingStatus.pending)
-                  .firstOrNull);
+        : (renterBookings.where(isInUseBooking).firstOrNull ??
+              renterBookings.where(isForPickupBooking).firstOrNull);
 
     return Scaffold(
       appBar: AppBar(
@@ -78,19 +69,7 @@ class _RenterDashboardScreenState extends ConsumerState<RenterDashboardScreen> {
         ),
         actions: [
           const NotificationsBellButton(),
-          if (Env.useSimulatedPayments)
-            Consumer(
-              builder: (context, ref, _) => IconButton(
-                tooltip:
-                    'Rental cart (${ref.watch(rentalCartProvider).length} items)',
-                onPressed: () => context.push('/cart'),
-                icon: Badge(
-                  label: Text('${ref.watch(rentalCartProvider).length}'),
-                  isLabelVisible: ref.watch(rentalCartProvider).isNotEmpty,
-                  child: const Icon(Icons.shopping_cart_outlined),
-                ),
-              ),
-            ),
+          const CartIconButton(),
           IconButton(
             tooltip: 'Profile',
             onPressed: () => setState(() => _tab = 2),

@@ -67,17 +67,31 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     return null;
   }
 
+  bool _isUseNowAvailable(
+    RentalCartEntry entry,
+    List<BookingSlot>? slots,
+  ) {
+    if (!entry.gear.canBeRented || slots == null) return false;
+    final now = DateTime.now();
+    final end = now.add(Duration(hours: entry.totalHours));
+    return hasAvailableBookingCapacity(
+      startAt: now,
+      endAt: end,
+      slots: slots,
+      capacity: entry.gear.stockCapacity ?? entry.gear.stockCount,
+    );
+  }
+
   bool _isEntryReady(
     RentalCartEntry entry,
     Map<String, AsyncValue<List<BookingSlot>>> slotsByGearId,
   ) {
     if (!entry.gear.canBeRented) return false;
-    if (entry.isUseNow) {
-      // Use Now starts immediately and clears reserve slot validation errors.
-      return true;
-    }
     final slots = slotsByGearId[entry.gear.id]?.asData?.value;
     if (slots == null) return false;
+    if (entry.isUseNow) {
+      return _isUseNowAvailable(entry, slots);
+    }
     final hour = entry.pickupHour;
     if (hour == null) return false;
     return _isEntryHourAvailable(entry, hour, slots);
@@ -199,25 +213,17 @@ class _CartScreenState extends ConsumerState<CartScreen> {
       for (final entry in currentEntries)
         entry.gear.id: ref.watch(gearBookingsProvider(entry.gear.id)),
     };
-    final needsReserveSlots = currentEntries.any((entry) => !entry.isUseNow);
-    final isCheckingReserveSlots =
-        needsReserveSlots &&
-        currentEntries
-            .where((entry) => !entry.isUseNow)
-            .any(
-              (entry) =>
-                  (slotsByGearId[entry.gear.id]?.isLoading ?? false) &&
-                  !(slotsByGearId[entry.gear.id]?.hasValue ?? false),
-            );
-    final reserveSlotError = needsReserveSlots
-        ? currentEntries
-              .where((entry) => !entry.isUseNow)
-              .map((entry) => slotsByGearId[entry.gear.id])
-              .whereType<AsyncValue<List<BookingSlot>>>()
-              .where((value) => value.hasError)
-              .map((value) => value.error)
-              .firstOrNull
-        : null;
+    final isCheckingReserveSlots = currentEntries.any(
+      (entry) =>
+          (slotsByGearId[entry.gear.id]?.isLoading ?? false) &&
+          !(slotsByGearId[entry.gear.id]?.hasValue ?? false),
+    );
+    final reserveSlotError = currentEntries
+        .map((entry) => slotsByGearId[entry.gear.id])
+        .whereType<AsyncValue<List<BookingSlot>>>()
+        .where((value) => value.hasError)
+        .map((value) => value.error)
+        .firstOrNull;
     final allReady =
         currentEntries.isNotEmpty &&
         !isCheckingReserveSlots &&
@@ -389,6 +395,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
       }
     }
 
+    final canUseNow = _isUseNowAvailable(entry, slots);
     final anySlotAvailableToday =
         !isUseNow &&
         slots != null &&
@@ -444,13 +451,14 @@ class _CartScreenState extends ConsumerState<CartScreen> {
             ),
             const SizedBox(height: 10),
             SegmentedButton<String>(
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: 'use_now',
-                  icon: Icon(Icons.flash_on_outlined, size: 16),
-                  label: Text('Use Now'),
+                  enabled: canUseNow,
+                  icon: const Icon(Icons.flash_on_outlined, size: 16),
+                  label: const Text('Use Now'),
                 ),
-                ButtonSegment(
+                const ButtonSegment(
                   value: 'reserve',
                   icon: Icon(Icons.event_available_outlined, size: 16),
                   label: Text('Reserve'),
@@ -460,6 +468,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
               onSelectionChanged: (selection) {
                 final nextMode = selection.first;
                 if (nextMode == 'use_now') {
+                  if (!canUseNow) return;
                   controller.switchToUseNow(entry.gear.id);
                   if (_applySameToAll) {
                     syncIfEnabled(
@@ -520,14 +529,38 @@ class _CartScreenState extends ConsumerState<CartScreen> {
             ),
             const SizedBox(height: 10),
             DurationWheelPicker(
+              key: ValueKey('duration-${entry.gear.id}'),
               days: entry.days,
               hours: entry.hours,
               dailyRate: entry.gear.dailyRate,
               hourlyRate: entry.gear.hourlyRate,
               compact: true,
               onChanged: (d, h) {
-                controller.updateSchedule(entry.gear.id, days: d, hours: h);
-                syncIfEnabled(entry.copyWith(days: d, hours: h));
+                var next = entry.copyWith(days: d, hours: h);
+                int? nextPickupHour = entry.pickupHour;
+                var clearHour = false;
+                if (!entry.isUseNow && nextPickupHour != null) {
+                  if (!_isEntryHourAvailable(next, nextPickupHour, slots)) {
+                    nextPickupHour = _firstAvailableHour(
+                      next,
+                      next.pickupDate,
+                      slots,
+                    );
+                    clearHour = nextPickupHour == null;
+                    next = next.copyWith(
+                      pickupHour: nextPickupHour,
+                      clearPickupHour: clearHour,
+                    );
+                  }
+                }
+                controller.updateSchedule(
+                  entry.gear.id,
+                  days: d,
+                  hours: h,
+                  pickupHour: nextPickupHour,
+                  clearPickupHour: clearHour,
+                );
+                syncIfEnabled(next);
               },
             ),
             const SizedBox(height: 10),
@@ -535,15 +568,30 @@ class _CartScreenState extends ConsumerState<CartScreen> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: kLightGreen,
+                  color: slots == null
+                      ? kChalkWhite
+                      : canUseNow
+                      ? kLightGreen
+                      : kAlertRed.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(12),
+                  border: !canUseNow && slots != null
+                      ? Border.all(color: kAlertRed.withValues(alpha: 0.4))
+                      : null,
                 ),
-                child: const Text(
-                  'Starts immediately upon payment and goes straight to For Pickup (Paid).',
+                child: Text(
+                  slots == null
+                      ? 'Checking immediate availability...'
+                      : canUseNow
+                      ? 'Available now — starts immediately upon confirmation.'
+                      : 'Unavailable right now — all units are currently booked or in use for this duration. Switch to Reserve to pick a future slot.',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: kPineGreen,
+                    color: slots == null
+                        ? kSlateMoss
+                        : canUseNow
+                        ? kPineGreen
+                        : kAlertRed,
                   ),
                 ),
               )

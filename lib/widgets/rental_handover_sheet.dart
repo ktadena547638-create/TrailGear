@@ -195,8 +195,10 @@ class _RentalHandoverSheetState extends ConsumerState<RentalHandoverSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final isPending = _booking.status == BookingStatus.pending;
     final isPaid = _booking.status == BookingStatus.paid;
-    final isActive = _booking.status == BookingStatus.active;
+    final isForPickup = isForPickupBooking(_booking);
+    final isActive = isInUseBooking(_booking);
     final unitWord = _booking.billingUnit == 'daily' ? 'day(s)' : 'hour(s)';
 
     return Column(
@@ -209,7 +211,7 @@ class _RentalHandoverSheetState extends ConsumerState<RentalHandoverSheet> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                isPaid
+                isForPickup
                     ? 'Rental Handover'
                     : isActive
                     ? 'Active Rental Return'
@@ -248,6 +250,28 @@ class _RentalHandoverSheetState extends ConsumerState<RentalHandoverSheet> {
                       ),
                     ),
                   ],
+                ),
+              )
+            else if (isPending)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: kWarningAmber.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: kWarningAmber.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: const Text(
+                  'AWAITING SCAN',
+                  style: TextStyle(
+                    color: kWarningAmber,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                  ),
                 ),
               ),
           ],
@@ -315,7 +339,7 @@ class _RentalHandoverSheetState extends ConsumerState<RentalHandoverSheet> {
           ),
         ],
         const SizedBox(height: 16),
-        if (isPaid &&
+        if (isForPickup &&
             (widget.fromQrScan ||
                 ref.watch(userProfileProvider).asData?.value['role'] ==
                     'admin'))
@@ -342,7 +366,7 @@ class _RentalHandoverSheetState extends ConsumerState<RentalHandoverSheet> {
                   : 'Approve Without QR',
             ),
           )
-        else if (isPaid)
+        else if (isForPickup)
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(

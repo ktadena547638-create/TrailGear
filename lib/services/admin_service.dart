@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
+import 'notification_service.dart';
+
 // Handles Firestore queries and updates reserved for admin users.
 class AdminService {
   AdminService({FirebaseFirestore? firestore})
@@ -208,7 +210,7 @@ class AdminService {
     });
   }
 
-  // Deletes a user's Firestore profile document (blocked for the active admin).
+  // Deletes a user's Firestore profile and purges their per-user notifications (blocked for the active admin).
   Future<void> removeUserAccount({
     required String targetUid,
     required String currentAdminUid,
@@ -216,6 +218,8 @@ class AdminService {
     if (targetUid == currentAdminUid) {
       throw StateError('You cannot remove your own admin account.');
     }
+    NotificationService.clearPopupTrackingForUser(targetUid);
+    await NotificationService().purgeUserNotifications(targetUid);
     await _firestore.collection('users').doc(targetUid).delete();
   }
 

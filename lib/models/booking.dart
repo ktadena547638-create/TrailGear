@@ -46,6 +46,11 @@ class Booking extends Equatable {
     this.paidAt,
     this.pickedUpAt,
     this.returnedAt,
+    this.cancelledAt,
+    this.cancelledBy,
+    this.cancelledByUid,
+    this.cancelReason,
+    this.refundStatus,
     this.renterLat,
     this.renterLng,
     this.renterLocationUpdatedAt,
@@ -81,6 +86,11 @@ class Booking extends Equatable {
   final DateTime? paidAt;
   final DateTime? pickedUpAt;
   final DateTime? returnedAt;
+  final DateTime? cancelledAt;
+  final String? cancelledBy;
+  final String? cancelledByUid;
+  final String? cancelReason;
+  final String? refundStatus;
   final double? renterLat;
   final double? renterLng;
   final DateTime? renterLocationUpdatedAt;
@@ -153,6 +163,11 @@ class Booking extends Equatable {
       paidAt: time('paidAt') ?? time('createdAt'),
       pickedUpAt: time('pickedUpAt') ?? time('activatedAt'),
       returnedAt: time('returnedAt'),
+      cancelledAt: time('cancelledAt'),
+      cancelledBy: data['cancelledBy'] as String?,
+      cancelledByUid: data['cancelledByUid'] as String?,
+      cancelReason: data['cancelReason'] as String?,
+      refundStatus: data['refundStatus'] as String?,
       renterLat: lat,
       renterLng: lng,
       renterLocationUpdatedAt: locUpdated,
@@ -190,6 +205,11 @@ class Booking extends Equatable {
     paidAt,
     pickedUpAt,
     returnedAt,
+    cancelledAt,
+    cancelledBy,
+    cancelledByUid,
+    cancelReason,
+    refundStatus,
     renterLat,
     renterLng,
     renterLocationUpdatedAt,
@@ -198,13 +218,31 @@ class Booking extends Equatable {
 }
 
 // Maps stored status strings (including legacy aliases) to BookingStatus values.
-BookingStatus bookingStatusFromString(String? value) => switch (value) {
-  'pending' || 'pending_payment' => BookingStatus.pending,
-  'paid' || 'ready_for_pickup' => BookingStatus.paid,
-  'active' || 'in_use' => BookingStatus.active,
-  'returned' => BookingStatus.returned,
-  'cancelled' || 'canceled' => BookingStatus.cancelled,
-  'expired' => BookingStatus.expired,
-  'payment_failed' => BookingStatus.paymentFailed,
-  _ => throw FormatException('Unknown booking status: $value'),
-};
+BookingStatus bookingStatusFromString(String? value) =>
+    switch (value?.trim().toLowerCase()) {
+      'pending' ||
+      'pending_payment' ||
+      'awaiting_qr' ||
+      'awaiting_qr_scan' ||
+      'reserved' => BookingStatus.pending,
+      'paid' || 'ready_for_pickup' || 'approved' => BookingStatus.paid,
+      'active' || 'in_use' => BookingStatus.active,
+      'returned' => BookingStatus.returned,
+      'cancelled' || 'canceled' => BookingStatus.cancelled,
+      'expired' => BookingStatus.expired,
+      'payment_failed' => BookingStatus.paymentFailed,
+      _ => throw FormatException('Unknown booking status: $value'),
+    };
+
+// Shared booking lifecycle helpers used consistently by Renter, Staff, and Admin views.
+bool isForPickupBooking(Booking booking) =>
+    booking.status == BookingStatus.pending ||
+    booking.status == BookingStatus.paid;
+
+bool isInUseBooking(Booking booking) => booking.status == BookingStatus.active;
+
+bool isActiveQueueBooking(Booking booking) =>
+    isForPickupBooking(booking) || isInUseBooking(booking);
+
+/// Returns true only when a booking is in a pre-pickup state that may be cancelled.
+bool isCancellableBooking(Booking booking) => isForPickupBooking(booking);

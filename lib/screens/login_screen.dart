@@ -21,28 +21,64 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  final _name = TextEditingController();
-  final _username = TextEditingController();
-  final _phone = TextEditingController();
-  final _bio = TextEditingController();
+  final _signInFormKey = GlobalKey<FormState>();
+  final _registerFormKey = GlobalKey<FormState>();
+
+  final _signInEmail = TextEditingController();
+  final _signInPassword = TextEditingController();
+  final _signInEmailFocus = FocusNode();
+  final _signInPasswordFocus = FocusNode();
+
+  final _registerName = TextEditingController();
+  final _registerUsername = TextEditingController();
+  final _registerPhone = TextEditingController();
+  final _registerBio = TextEditingController();
+  final _registerEmail = TextEditingController();
+  final _registerPassword = TextEditingController();
+  final _registerNameFocus = FocusNode();
+  final _registerUsernameFocus = FocusNode();
+  final _registerPhoneFocus = FocusNode();
+  final _registerBioFocus = FocusNode();
+  final _registerEmailFocus = FocusNode();
+  final _registerPasswordFocus = FocusNode();
+
   XFile? _selfie;
   Uint8List? _selfieBytes;
   bool _registering = false;
   bool _busy = false;
   bool _googleBusy = false;
-  bool _obscure = true;
+  bool _signInObscure = true;
+  bool _registerObscure = true;
 
   @override
   void dispose() {
-    _email.dispose();
-    _password.dispose();
-    _name.dispose();
-    _username.dispose();
-    _phone.dispose();
-    _bio.dispose();
+    _signInEmail.dispose();
+    _signInPassword.dispose();
+    _signInEmailFocus.dispose();
+    _signInPasswordFocus.dispose();
+
+    _registerName.dispose();
+    _registerUsername.dispose();
+    _registerPhone.dispose();
+    _registerBio.dispose();
+    _registerEmail.dispose();
+    _registerPassword.dispose();
+    _registerNameFocus.dispose();
+    _registerUsernameFocus.dispose();
+    _registerPhoneFocus.dispose();
+    _registerBioFocus.dispose();
+    _registerEmailFocus.dispose();
+    _registerPasswordFocus.dispose();
     super.dispose();
+  }
+
+  void _switchTab(bool registering) {
+    if (_registering == registering || _busy) return;
+    FocusScope.of(context).unfocus();
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    _signInFormKey.currentState?.reset();
+    _registerFormKey.currentState?.reset();
+    setState(() => _registering = registering);
   }
 
   // Opens the photo picker sheet to capture, choose, or clear a registration selfie.
@@ -73,37 +109,44 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
   }
 
+  String? _validateEmail(String? value) {
+    final clean = (value ?? '').trim().toLowerCase();
+    if (clean.isEmpty) return 'Enter your email address.';
+    final emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    if (!emailPattern.hasMatch(clean)) return 'Enter a valid email address.';
+    return null;
+  }
+
   // Validates form fields and runs either sign-in or new account registration.
   Future<void> _submit() async {
     if (_busy) return;
-    if (_email.text.trim().isEmpty || _password.text.isEmpty) {
-      _showMessage('Enter your email address and password.');
-      return;
-    }
-    if (_registering && _name.text.trim().isEmpty) {
-      _showMessage('Enter your full name.');
-      return;
-    }
-    if (_registering &&
-        _username.text.trim().replaceFirst(RegExp(r'^@+'), '').isEmpty) {
-      _showMessage('Choose a username.');
+    final formKey = _registering ? _registerFormKey : _signInFormKey;
+    if (!(formKey.currentState?.validate() ?? false)) {
       return;
     }
     setState(() => _busy = true);
     try {
       final service = ref.read(authServiceProvider);
       if (_registering) {
-        await service.register(
-          email: _email.text,
-          password: _password.text,
-          displayName: _name.text,
-          username: _username.text,
-          phone: _phone.text,
-          bio: _bio.text,
+        final result = await service.register(
+          email: _registerEmail.text.trim().toLowerCase(),
+          password: _registerPassword.text,
+          displayName: _registerName.text.trim(),
+          username: _registerUsername.text.trim(),
+          phone: _registerPhone.text.trim(),
+          bio: _registerBio.text.trim(),
           selfie: _selfie,
         );
+        if (result.selfieUploadFailed && mounted) {
+          _showMessage(
+            'Account created! Profile photo upload failed — you can add it later in Profile.',
+          );
+        }
       } else {
-        await service.signIn(_email.text, _password.text);
+        await service.signIn(
+          _signInEmail.text.trim().toLowerCase(),
+          _signInPassword.text,
+        );
       }
     } catch (error) {
       final localUserMissing =
@@ -156,9 +199,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: kPineGreen),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: kPineGreen),
+      );
+  }
+
+  // Sends a password reset email so users with an existing login can recover access.
+  Future<void> _sendPasswordReset() async {
+    if (_busy) return;
+    final email = _signInEmail.text.trim().toLowerCase();
+    if (email.isEmpty) {
+      _showMessage('Enter your email address first to reset your password.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref.read(authServiceProvider).sendPasswordResetEmail(email);
+      _showMessage(
+        'Password reset email sent to $email. Check your inbox, then sign in.',
+      );
+    } catch (error) {
+      _showMessage('Could not send reset email: ${ErrorMapper.message(error)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -167,6 +233,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       backgroundColor: kChalkWhite,
       body: SafeArea(
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           child: Column(
             children: [
               SizedBox(
@@ -263,177 +330,283 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ButtonSegment(value: true, label: Text('Register')),
                         ],
                         selected: {_registering},
-                        onSelectionChanged: (value) =>
-                            setState(() => _registering = value.first),
+                        onSelectionChanged: (value) => _switchTab(value.first),
                       ),
                       const SizedBox(height: 20),
-                      if (_registering) ...[
-                        TextField(
-                          controller: _name,
-                          textCapitalization: TextCapitalization.words,
-                          decoration: const InputDecoration(
-                            labelText: 'Full name',
-                            prefixIcon: Icon(Icons.person_outline),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _username,
-                          decoration: const InputDecoration(
-                            labelText: 'Username',
-                            hintText: 'e.g. trail_explorer',
-                            prefixIcon: Icon(Icons.alternate_email),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _phone,
-                          keyboardType: TextInputType.phone,
-                          decoration: const InputDecoration(
-                            labelText: 'Phone number (optional)',
-                            prefixIcon: Icon(Icons.phone_outlined),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _bio,
-                          minLines: 1,
-                          maxLines: 2,
-                          textCapitalization: TextCapitalization.sentences,
-                          decoration: const InputDecoration(
-                            labelText: 'Bio (optional)',
-                            prefixIcon: Icon(Icons.notes_outlined),
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 12,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      TextField(
-                        controller: _email,
-                        keyboardType: TextInputType.emailAddress,
-                        autofillHints: const [AutofillHints.email],
-                        decoration: const InputDecoration(
-                          labelText: 'Email address',
-                          prefixIcon: Icon(Icons.mail_outline),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _password,
-                        obscureText: _obscure,
-                        autofillHints: [
-                          _registering
-                              ? AutofillHints.newPassword
-                              : AutofillHints.password,
-                        ],
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          prefixIcon: const Icon(Icons.lock_outline),
-                          suffixIcon: IconButton(
-                            onPressed: () =>
-                                setState(() => _obscure = !_obscure),
-                            icon: Icon(
-                              _obscure
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_registering) ...[
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: kChalkWhite,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: kStoneBorder),
-                          ),
+                      if (_registering)
+                        Form(
+                          key: _registerFormKey,
                           child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Row(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 32,
-                                    backgroundColor: kLightGreen,
-                                    backgroundImage: _selfieBytes != null
-                                        ? MemoryImage(_selfieBytes!)
-                                        : null,
-                                    child: _selfieBytes == null
-                                        ? const Icon(
-                                            Icons.person_outline,
-                                            size: 32,
-                                            color: kPineGreen,
-                                          )
-                                        : null,
+                              TextFormField(
+                                key: const ValueKey('register-name-field'),
+                                controller: _registerName,
+                                focusNode: _registerNameFocus,
+                                textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
+                                validator: (value) =>
+                                    (value ?? '').trim().isEmpty
+                                    ? 'Enter your full name.'
+                                    : null,
+                                decoration: const InputDecoration(
+                                  labelText: 'Full name',
+                                  prefixIcon: Icon(Icons.person_outline),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                key: const ValueKey('register-username-field'),
+                                controller: _registerUsername,
+                                focusNode: _registerUsernameFocus,
+                                textInputAction: TextInputAction.next,
+                                validator: (value) =>
+                                    (value ?? '')
+                                        .trim()
+                                        .replaceFirst(RegExp(r'^@+'), '')
+                                        .isEmpty
+                                    ? 'Choose a username.'
+                                    : null,
+                                decoration: const InputDecoration(
+                                  labelText: 'Username',
+                                  hintText: 'e.g. trail_explorer',
+                                  prefixIcon: Icon(Icons.alternate_email),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                key: const ValueKey('register-phone-field'),
+                                controller: _registerPhone,
+                                focusNode: _registerPhoneFocus,
+                                keyboardType: TextInputType.phone,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Phone (optional)',
+                                  prefixIcon: Icon(Icons.phone_outlined),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                key: const ValueKey('register-bio-field'),
+                                controller: _registerBio,
+                                focusNode: _registerBioFocus,
+                                minLines: 1,
+                                maxLines: 2,
+                                textCapitalization:
+                                    TextCapitalization.sentences,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Bio (optional)',
+                                  prefixIcon: Icon(Icons.notes_outlined),
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
                                   ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                key: const ValueKey('register-email-field'),
+                                controller: _registerEmail,
+                                focusNode: _registerEmailFocus,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.email],
+                                validator: _validateEmail,
+                                decoration: const InputDecoration(
+                                  labelText: 'Email address',
+                                  prefixIcon: Icon(Icons.mail_outline),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                key: const ValueKey('register-password-field'),
+                                controller: _registerPassword,
+                                focusNode: _registerPasswordFocus,
+                                obscureText: _registerObscure,
+                                autofillHints: const [
+                                  AutofillHints.newPassword,
+                                ],
+                                validator: (value) =>
+                                    (value ?? '').length < 6
+                                    ? 'Password must be at least 6 characters.'
+                                    : null,
+                                decoration: InputDecoration(
+                                  labelText: 'Password',
+                                  prefixIcon: const Icon(Icons.lock_outline),
+                                  suffixIcon: IconButton(
+                                    onPressed: () => setState(
+                                      () =>
+                                          _registerObscure = !_registerObscure,
+                                    ),
+                                    icon: Icon(
+                                      _registerObscure
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: kChalkWhite,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: kStoneBorder),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Row(
                                       children: [
-                                        Text(
-                                          _selfieBytes == null
-                                              ? 'Profile selfie (optional)'
-                                              : 'Selfie ready',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            color: kTrailCharcoal,
-                                          ),
+                                        CircleAvatar(
+                                          radius: 32,
+                                          backgroundColor: kLightGreen,
+                                          backgroundImage: _selfieBytes != null
+                                              ? MemoryImage(_selfieBytes!)
+                                              : null,
+                                          child: _selfieBytes == null
+                                              ? const Icon(
+                                                  Icons.person_outline,
+                                                  size: 32,
+                                                  color: kPineGreen,
+                                                )
+                                              : null,
                                         ),
-                                        const SizedBox(height: 2),
-                                        const Text(
-                                          'Stored as a 1:1 low-res JPEG with your profile.',
-                                          style: TextStyle(
-                                            color: kSlateMoss,
-                                            fontSize: 12,
+                                        const SizedBox(width: 14),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                _selfieBytes == null
+                                                    ? 'Profile selfie (optional)'
+                                                    : 'Selfie ready',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  color: kTrailCharcoal,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              const Text(
+                                                'Stored as a 1:1 low-res JPEG with your profile.',
+                                                style: TextStyle(
+                                                  color: kSlateMoss,
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 12),
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: 8,
+                                      alignment: WrapAlignment.center,
+                                      children: [
+                                        OutlinedButton.icon(
+                                          onPressed: _busy ? null : _pickPhoto,
+                                          icon: const Icon(
+                                            Icons.add_a_photo_outlined,
+                                            size: 18,
+                                          ),
+                                          label: Text(
+                                            _selfieBytes == null
+                                                ? 'Add Photo'
+                                                : 'Retake / Change',
+                                          ),
+                                        ),
+                                        if (_selfieBytes != null)
+                                          TextButton.icon(
+                                            onPressed: _busy
+                                                ? null
+                                                : _removeSelfie,
+                                            style: TextButton.styleFrom(
+                                              foregroundColor: kAlertRed,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.delete_outline,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Remove'),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Form(
+                          key: _signInFormKey,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextFormField(
+                                key: const ValueKey('signin-email-field'),
+                                controller: _signInEmail,
+                                focusNode: _signInEmailFocus,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.email],
+                                validator: _validateEmail,
+                                decoration: const InputDecoration(
+                                  labelText: 'Email address',
+                                  prefixIcon: Icon(Icons.mail_outline),
+                                ),
                               ),
                               const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 8,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  OutlinedButton.icon(
-                                    onPressed: _busy ? null : _pickPhoto,
-                                    icon: const Icon(
-                                      Icons.add_a_photo_outlined,
-                                      size: 18,
+                              TextFormField(
+                                key: const ValueKey('signin-password-field'),
+                                controller: _signInPassword,
+                                focusNode: _signInPasswordFocus,
+                                obscureText: _signInObscure,
+                                autofillHints: const [AutofillHints.password],
+                                validator: (value) => (value ?? '').isEmpty
+                                    ? 'Enter your password.'
+                                    : null,
+                                decoration: InputDecoration(
+                                  labelText: 'Password',
+                                  prefixIcon: const Icon(Icons.lock_outline),
+                                  suffixIcon: IconButton(
+                                    onPressed: () => setState(
+                                      () => _signInObscure = !_signInObscure,
                                     ),
-                                    label: Text(
-                                      _selfieBytes == null
-                                          ? 'Add Photo'
-                                          : 'Retake / Change',
+                                    icon: Icon(
+                                      _signInObscure
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
                                     ),
                                   ),
-                                  if (_selfieBytes != null)
-                                    TextButton.icon(
-                                      onPressed: _busy ? null : _removeSelfie,
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: kAlertRed,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.delete_outline,
-                                        size: 18,
-                                      ),
-                                      label: const Text('Remove'),
+                                ),
+                              ),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: _busy ? null : _sendPasswordReset,
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
                                     ),
-                                ],
+                                    minimumSize: Size.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: const Text(
+                                    'Forgot password?',
+                                    style: TextStyle(fontSize: 12.5),
+                                  ),
+                                ),
                               ),
                             ],
                           ),
                         ),
-                      ],
                       const SizedBox(height: 20),
                       ElevatedButton.icon(
                         onPressed: _busy ? null : _submit,
@@ -473,7 +646,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         const SizedBox(height: 12),
                       ],
                       const Text(
-                        'Vendor access is granted by an administrator.',
+                        'Staff access is granted by an administrator.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: kSlateMoss, fontSize: 12),
                       ),

@@ -28,11 +28,7 @@ class VendorQueue extends ConsumerWidget {
       data: (items) {
         final queue =
             items
-                .where(
-                  (booking) =>
-                      booking.status == BookingStatus.paid ||
-                      booking.status == BookingStatus.active,
-                )
+                .where(isActiveQueueBooking)
                 .toList()
               ..sort(
                 (a, b) => (b.createdAt ?? DateTime(0)).compareTo(
